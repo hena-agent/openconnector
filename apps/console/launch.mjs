@@ -20,8 +20,15 @@ if (process.env.CONNECTOR_ADMIN_COMPANY_KEY && !/^[0-9a-f]{64}$/i.test(process.e
 }
 const port = Number(process.env.ADMIN_PORT || 3040);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid ADMIN_PORT");
+const bind = process.env.ADMIN_BIND || "127.0.0.1";
+if (bind !== "127.0.0.1" && (bind !== "0.0.0.0" || mode !== "start" ||
+    !/^[a-f0-9]{64}$/i.test(process.env.CONNECTOR_ADMIN_TOKEN))) {
+  throw new Error("Container admin requires start mode and a 32-byte hex admin token");
+}
 process.env.ADMIN_PORT = String(port);
 const bin = createRequire(import.meta.url).resolve("next/dist/bin/next");
-const child = spawn(process.execPath, [bin, mode, "--hostname", "127.0.0.1", "--port", String(port)], { stdio: "inherit" });
+const child = spawn(process.execPath, [bin, mode, "--hostname", bind, "--port", String(port)], {
+  cwd: new URL("./", import.meta.url), stdio: "inherit",
+});
 for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => child.kill(signal));
 child.on("exit", (code) => { process.exitCode = code ?? 1; });

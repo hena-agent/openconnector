@@ -5,15 +5,18 @@
 | 엔드포인트 | 지원 범위 | 아직 지원하지 않는 예 |
 | --- | --- | --- |
 | `POST /chat/completions` | 텍스트, 함수 도구 호출·결과, SSE, `max_tokens`와 `max_completion_tokens`, 스트리밍 사용량 | 이미지·오디오 입력, 새 호출에서 OpenAI 응답 저장, `n > 1`, 호스팅 도구, 우선 서비스 |
-| `POST /responses` | 텍스트, 함수 호출·결과 아이템과 이름 있는 SSE 이벤트, 토큰 사용량, 암호화된 reasoning 아이템 재전송 | `previous_response_id`, 서버 보관·대화 객체, 백그라운드 실행, 호스팅 도구, 멀티모달 입력 |
+| `POST /responses` | 텍스트, 함수 호출·결과, 이름 있는 SSE 이벤트, 토큰 사용량, `previous_response_id`, `item_reference`, 암호화된 reasoning 아이템 재전송 | 대화 객체, 백그라운드 실행, 호스팅 도구, 멀티모달 입력 |
+| `GET`, `DELETE /responses/{id}` | 프로젝트에 보관된 응답 조회·삭제 | 다른 프로젝트의 응답, 만료된 응답, `store: false`로 생성한 응답; 입력 아이템 목록 경로 |
 | `POST /images/generations` | Seedream 텍스트→이미지 한 장(`auto`는 2048×2048), 기본 `data[].b64_json`, 선택 `data[].url` | 다른 크기, 배치, 편집, 스트리밍 |
 | `POST /audio/speech` | ElevenLabs 텍스트→MP3, `audio/mpeg` 바이트, 프로젝트 음성 별칭 | 다른 오디오 포맷, 오디오 SSE, 실시간 음성, 음성 복제 |
 
-표의 경로는 `/v1` 기준입니다. 지원하는 필드라도 실제 공급자 모델에 따라 유효한 값이 다를 수 있습니다. 계약 밖 옵션은 `400`으로 거절합니다. 텍스트 요청 본문은 최대 2 MiB입니다. Responses는 `store:false`로 실행하므로 도구 결과를 보낼 때 필요한 대화 및 함수 호출 아이템을 `input`에 함께 넣습니다.
+표의 경로는 `/v1` 기준입니다. 지원하는 필드라도 실제 공급자 모델에 따라 유효한 값이 다를 수 있습니다. 계약 밖 옵션은 `400`으로 거절합니다. 텍스트 요청 본문은 최대 2 MiB입니다. Responses에서 서버가 복원한 대화 이력도 최대 2 MiB, 256개 아이템으로 제한합니다.
 
-텍스트 공급자는 두 텍스트 경로를 제공합니다. [공급자별 지원 범위](opencode-provider-parity.md)를 확인하세요. Responses 변환 경로에서는 reasoning 아이템을 재전송할 수 없습니다. 미지원 경로·기능은 `400 unsupported_endpoint` 또는 `400 unsupported_feature`로 거절하며 공급자를 호출하거나 예산을 예약하지 않습니다. **OpenCode Go** 모델을 선택한 코딩 앱은 [대화별 `x-opencode-session` 헤더](provider-architecture.md#opencode-go-console-mistral)를 보내야 합니다.
+Responses는 완료되거나 출력 한도 등에 걸려 종료된 응답과 재전송에 필요한 입력을 **기본 30일 동안 OpenConnector DB에 프로젝트별로 암호화해 보관**합니다. 응답 하나의 보관 한도는 4 MiB, 출력 아이템 256개입니다. 상위 OpenAI에는 `store: false`로 요청합니다. `store: false`를 지정하면 새 응답을 OpenConnector에도 보관하지 않습니다. `previous_response_id`로 이어갈 때는 새 입력과 이번 요청에 적용할 `instructions`만 보내세요. 응답을 삭제하면 해당 ID와 출력 아이템 참조는 즉시 사라집니다. 이미 다른 응답의 문맥으로 보관된 사본까지 삭제되지는 않습니다. ChatGPT OAuth 프리뷰는 저장과 서버 측 이어가기를 지원하지 않습니다.
 
-Responses를 스트리밍할 때는 `response.completed` 이벤트의 `response.output`에 있는 원본 아이템을 후속 요청에 넣으세요. SDK가 로컬에서 추가하는 `parsed_arguments` 같은 필드는 API 입력이 아닙니다. `call_id`는 불투명한 값이므로 그대로 전달합니다.
+텍스트 공급자는 두 텍스트 경로를 제공합니다. [공급자별 지원 범위](opencode-provider-parity.md)를 확인하세요. OpenAI API 연결에서는 모델이 지원하는 경우 AI SDK의 `Output.object()`를 쓸 수 있습니다. Responses 변환 경로에서는 reasoning 아이템을 재전송할 수 없습니다. 미지원 경로·기능은 `400 unsupported_endpoint` 또는 `400 unsupported_feature`로 거절하며 공급자를 호출하거나 예산을 예약하지 않습니다. **OpenCode Go** 모델을 선택한 코딩 앱은 [대화별 `x-opencode-session` 헤더](provider-architecture.md#opencode-go-console-mistral)를 보내야 합니다.
+
+`store: false`로 Responses를 스트리밍할 때는 `response.completed` 이벤트의 `response.output`에 있는 원본 아이템을 후속 요청에 넣으세요. SDK가 로컬에서 추가하는 `parsed_arguments` 같은 필드는 API 입력이 아닙니다. `call_id`는 불투명한 값이므로 그대로 전달합니다.
 
 ```ts
 const model = "chat/your-model"; // 프로젝트에 등록한 Claude 또는 Gemini 별칭
@@ -46,7 +49,29 @@ if (calls.length) {
 | Vercel AI SDK | `ai` 7.0.181, `@ai-sdk/openai` 4.0.113 | `createOpenAI({ baseURL, apiKey })`로 만든 공급자의 `.chat(alias)` 또는 `.responses(alias)`를 사용합니다. |
 | LangChain Python | `langchain-openai` 1.8.5 | `ChatOpenAI(model=alias, base_url=…, api_key=…, use_responses_api=…)`를 사용합니다. `False`는 Chat Completions, `True`는 Responses입니다. |
 
-Responses에서는 `store: false`를 지정하고 호출과 결과를 대화에 함께 재전송하세요. Vercel은 `providerOptions.openai.store: false`, LangChain은 `store=False`와 `use_previous_response_id=False`로 설정합니다. 테스트에서는 공급자 공통 범위의 함수 도구(`strict: false`)만 사용했습니다. AI SDK의 Responses 도구 루프와 LangChain의 설정 예는 [Vercel 테스트](../apps/api/test/clients/verify-vercel.ts) 및 [Python 테스트](../apps/api/test/clients/verify-python.py)를 참고하세요.
+Vercel AI SDK는 `createOpenAI({ baseURL, apiKey })`의 기본 설정으로 Responses 멀티턴을 이어갈 수 있습니다. 모델 목록은 같은 주소와 프로젝트 키로 `GET /v1/models`를 호출하거나 공식 `openai` SDK의 `client.models.list()`로 읽고, 반환된 `id`를 `.chat(id)` 또는 `.responses(id)`에 전달하세요. 보관하지 않으려면 `providerOptions.openai.store: false`와 함께 대화 이력을 전달합니다. [Vercel 테스트](../apps/api/test/clients/verify-vercel.ts) 및 [Python 테스트](../apps/api/test/clients/verify-python.py)를 참고하세요.
+
+```ts
+import OpenAI from "openai";
+import { createOpenAI } from "@ai-sdk/openai";
+import { generateText } from "ai";
+
+const baseURL = "http://127.0.0.1:3000/v1";
+const apiKey = process.env.CONNECTOR_API_KEY!;
+const { data } = await new OpenAI({ baseURL, apiKey }).models.list();
+const selected = data.find(({ id }) => id === "chat/primary");
+if (!selected) throw new Error("프로젝트에 chat/primary를 등록하세요.");
+
+const model = createOpenAI({ baseURL, apiKey }).responses(selected.id);
+const prompt = "오늘 작업을 한 줄로 정리해 줘.";
+const first = await generateText({ model, prompt });
+const next = await generateText({ model, messages: [
+  { role: "user", content: prompt },
+  ...first.response.messages,
+  { role: "user", content: "조금 더 구체적으로 써 줘." },
+] });
+console.log(next.text);
+```
 
 테스트 DB를 준비한 뒤 다음 명령으로 재현할 수 있습니다. Python 검증에는 `uv`가 필요하며, `TEST_UV`를 생략하면 해당 두 Python 검증만 건너뜁니다.
 

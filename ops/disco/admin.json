@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "services": {
+    "web": {
+      "port": 3040,
+      "command": "sh -c 'export ADMIN_BIND=0.0.0.0 ADMIN_PORT=3040; exec node apps/console/launch.mjs start'",
+      "health": {
+        "command": "node -e 'const host = new URL(process.env.ADMIN_ORIGIN || \"http://connector.localhost:3040\").host; require(\"node:http\").get(\"http://127.0.0.1:3040/en/login\", { headers: {host} }, r => { r.resume(); if (r.statusCode !== 200) process.exitCode = 1 })'"
+      }
+    }
+  }
+}

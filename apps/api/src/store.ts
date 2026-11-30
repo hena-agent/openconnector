@@ -105,7 +105,7 @@ export async function findRoute(pool: Pool, auth: ProjectAuth, model?: string): 
   };
 }
 
-export async function listModels(pool: Pool, auth: ProjectAuth) {
+export async function listModels(pool: Pool, auth: ProjectAuth, llmOnly = false) {
   const { rows } = await pool.query<{
     alias: string; provider_model: string; is_default: boolean; created: number;
     capability: string; provider: string; voice_alias: string | null; payer: string; available: boolean; qualified_only: boolean;
@@ -115,8 +115,9 @@ export async function listModels(pool: Pool, auth: ProjectAuth) {
            c.payer, c.disabled_at IS NULL AS available,
            EXTRACT(EPOCH FROM now())::integer AS created
     FROM project_models m JOIN connections c ON c.id=coalesce(m.byok_connection_id,m.connection_id)
-    WHERE m.workspace_id = $1 AND m.project_id = $2 ORDER BY m.alias
-  `, [auth.workspace_id, auth.project_id]);
+    WHERE m.workspace_id = $1 AND m.project_id = $2 AND (NOT $3::boolean OR m.capability = 'chat')
+    ORDER BY m.alias
+  `, [auth.workspace_id, auth.project_id, llmOnly]);
   return rows;
 }
 

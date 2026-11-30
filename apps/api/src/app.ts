@@ -11,13 +11,14 @@ import type { AssetStore } from "./media/assets.js";
 import { registerMediaRoutes } from "./media/routes.js";
 import { defaultProviders } from "./providers/registry.js";
 import type { ChatProtocol, ProviderRegistry, ResponsesProtocol, TextBinding, TextEvent, TextFailureMapper, TextRequestContext } from "./providers/contracts.js";
-import { chatBody, responsesBody } from "./providers/openai-schemas.js";
+import { chatBody, maxTextBodyBytes, responseIdParams, responsesBody } from "./providers/openai-schemas.js";
 import type { ChatParameters, ChatRequest, ResponsesParameters, ResponsesRequest } from "./providers/openai-schemas.js";
 import { decryptCredential, hashProjectKey } from "./secrets.js";
 import {
   authenticate, BudgetExceeded, findRoute, listModels, recentUsage, requireActiveByok, reserve, RevokedKey, settle,
 } from "./store.js";
 import type { ProjectAuth, Route } from "./store.js";
+import { deleteResponse, resolveResponseInput, ResponseContextError, retrieveResponse, storeResponse } from "./stored-responses.js";
 
 const secured = { security: [{ projectKey: [] }] };
 const errorSchema = {
@@ -61,6 +62,7 @@ export interface AppOptions {
   pool: Pool;
   encryptionKey: Buffer;
   logger?: boolean;
+  llmOnly?: boolean;
   providers?: ProviderRegistry;
   assets?: AssetStore;
   checkStorage?: () => Promise<boolean>;
@@ -134,17 +136,19 @@ export async function createApp(options: AppOptions) {
     return auth;
   }
 
-  registerMediaRoutes(app, {
-    pool, encryptionKey: options.encryptionKey, assets: options.assets, byokEnabled: Boolean(options.byokReader), providers,
-    getAuth, failure, errorSchema,
-  });
+  if (!options.llmOnly) {
+    registerMediaRoutes(app, {
+      pool, encryptionKey: options.encryptionKey, assets: options.assets, byokEnabled: Boolean(options.byokReader), providers,
+      getAuth, failure, errorSchema,
+    });
+  }
 
   app.get("/v1/models", {
     schema: { ...secured, description: "Model IDs enabled for this project. Text models use provider/model when available; previously registered IDs remain valid.", response: { ...errorResponses, 200: listSchema } },
   }, async (request, reply) => {
     const auth = await getAuth(request, reply);
     if (!auth) return;
-    const rows = await listModels(pool, auth);
+    const rows = await listModels(pool, auth, options.llmOnly);
     return {
       object: "list",
       data: rows.flatMap((row) => {
@@ -175,7 +179,7 @@ export async function createApp(options: AppOptions) {
   });
 
   app.post<{ Body: ChatRequest }>("/v1/chat/completions", {
-    bodyLimit: 2 * 1024 * 1024,
+    bodyLimit: maxTextBodyBytes,
     schema: {
       ...secured,
       description: "OpenAI Chat Completions for text and function tools with optional SSE. Replay opaque tool call IDs unchanged. Unsupported endpoints or features return 400 (unsupported_endpoint or unsupported_feature).",
@@ -225,14 +229,14 @@ export async function createApp(options: AppOptions) {
   });
 
   app.post<{ Body: ResponsesRequest }>("/v1/responses", {
-    bodyLimit: 2 * 1024 * 1024,
+    bodyLimit: maxTextBodyBytes,
     schema: {
       ...secured,
-      description: "OpenAI Responses API for stateless text and function-tool conversations with optional SSE. Replay previous output items and tool results in input, keeping opaque call IDs unchanged. ChatGPT OAuth preview requires stream=true, does not accept max_output_tokens, and uses ChatGPT plan limits rather than Connector dollar budgets. Stored responses, hosted tools, and background execution are not supported. Unsupported endpoints or features return 400 (unsupported_endpoint or unsupported_feature).",
+      description: "OpenAI Responses API for text and function tools with optional SSE. Responses and replay context are encrypted and stored for 30 days by default. Continue with previous_response_id or project-scoped item_reference entries, or use store=false and send the full history. ChatGPT OAuth preview is stateless, requires stream=true, and uses ChatGPT plan limits. Hosted tools and background execution are unsupported.",
       body: responsesBody,
       headers: textHeaders,
       response: {
-        ...errorResponses, ...budgetResponse, 413: errorSchema, 415: errorSchema,
+        ...errorResponses, ...budgetResponse, 413: errorSchema, 415: errorSchema, 424: errorSchema,
         200: streamingResponse("A Response object or an SSE stream ending with response.completed, response.incomplete or response.failed."),
       },
     },
@@ -246,8 +250,23 @@ export async function createApp(options: AppOptions) {
     const text = providers.get(route.provider)?.text;
     if (!text) throw new ConnectionUnavailable();
     if (!text.responses) return failure(reply, 400, "unsupported_endpoint", "This model does not support Responses.");
+    const { store, previous_response_id, ...params } = body;
+    const statelessOnly = route.provider === "openai-chatgpt";
+    if (statelessOnly && (store === true || previous_response_id ||
+        Array.isArray(body.input) && body.input.some((item) => item.type === "item_reference"))) {
+      return failure(reply, 400, "unsupported_feature", "This model supports only stateless Responses.");
+    }
+    let input;
+    try {
+      input = await resolveResponseInput(pool, options.encryptionKey, auth, body);
+    } catch (error) {
+      if (!(error instanceof ResponseContextError)) throw error;
+      return reply.code(400).send({ error: {
+        type: "invalid_request_error", code: error.code, message: error.message, param: error.param,
+      } });
+    }
     if ((body.stream && !text.responses.streaming) || (!text.responses.tools &&
-      (body.tools?.length || (Array.isArray(body.input) && body.input.some((item) =>
+      (body.tools?.length || (Array.isArray(input) && input.some((item) =>
         "type" in item && (item.type === "function_call" || item.type === "function_call_output")))))) {
       return failure(reply, 400, "unsupported_feature", "This model does not support the requested streaming or tool input.");
     }
@@ -256,18 +275,62 @@ export async function createApp(options: AppOptions) {
     if (!providerManaged && (maxOutput < 16 || maxOutput > route.outputLimit)) {
       return failure(reply, 400, "output_limit_exceeded", "max_output_tokens must be between 16 and the configured model limit.");
     }
-    const providerBody = { ...body, model: route.providerModel, ...(providerManaged ? {} : { max_output_tokens: maxOutput }) };
+    const stored = !statelessOnly && store !== false;
+    const providerBody: ResponsesParameters = {
+      ...params, input, model: route.providerModel, store: false,
+      ...(providerManaged ? {} : { max_output_tokens: maxOutput }),
+      // OpenAI still runs statelessly. Keep the encrypted reasoning needed to replay a stored response.
+      ...(stored && route.provider === "openai" ? { include: ["reasoning.encrypted_content"] } : {}),
+    };
     if (text.responses.supports?.(providerBody) === false) {
       return failure(reply, 400, "unsupported_feature", "This model does not support an option in the request.");
     }
     const reservedOutput = text.responses.reservationOutput?.(route, maxOutput) ?? maxOutput;
     return withTextReservation(auth, route, reservedOutput, reply, text.responses, textContext(request), async (adapter, id, signal) => {
-      if (body.stream) return handleResponsesStream(adapter, text.failure, route, id, providerBody, pool, reply, request, signal);
+      const present = (data: OpenAI.Responses.Response) => ({
+        ...safeResponse(data), ...(stored ? { id: `resp_${id.replaceAll("-", "")}` } : {}),
+        store: stored, previous_response_id: previous_response_id ?? null,
+      });
+      const save = (data: OpenAI.Responses.Response) => stored && (data.status === "completed" || data.status === "incomplete")
+        ? storeResponse(pool, options.encryptionKey, auth, input, data) : Promise.resolve();
+      if (body.stream) return handleResponsesStream(adapter, text.failure, route, id, providerBody, pool, reply, request, signal, present, save);
       return completeText(text.failure, route, id, pool, reply, signal, async () => {
         const upstream = await adapter.complete(providerBody, signal);
-        return { ...upstream, data: safeResponse(upstream.data) };
+        return { ...upstream, data: present(upstream.data) };
+      }, async (data) => {
+        try {
+          await save(data);
+        } catch {
+          request.log.error({ requestId: id }, "Could not store response");
+          return failure(reply, 424, "response_storage_failed", "The generated response could not be stored.");
+        }
       });
     });
+  });
+
+  app.get<{ Params: { id: string } }>("/v1/responses/:id", {
+    schema: { ...secured, params: responseIdParams, description: "Retrieve an unexpired response in the authenticated project.",
+      response: { ...errorResponses, 404: errorSchema, 200: openObject } },
+  }, async (request, reply) => {
+    const auth = await getAuth(request, reply);
+    if (!auth) return;
+    const response = await retrieveResponse(pool, options.encryptionKey, auth, request.params.id);
+    if (!response) return failure(reply, 404, "response_not_found", "The response is unavailable.");
+    return reply.header("cache-control", "no-store").send(response);
+  });
+
+  app.delete<{ Params: { id: string } }>("/v1/responses/:id", {
+    schema: { ...secured, params: responseIdParams, description: "Delete a stored response and its item references in the authenticated project.",
+      response: { ...errorResponses, 404: errorSchema, 200: {
+        type: "object", required: ["id", "object", "deleted"],
+        properties: { id: { type: "string" }, object: { type: "string", const: "response" }, deleted: { type: "boolean", const: true } },
+      } } },
+  }, async (request, reply) => {
+    const auth = await getAuth(request, reply);
+    if (!auth) return;
+    const { id } = request.params;
+    if (!await deleteResponse(pool, auth, id)) return failure(reply, 404, "response_not_found", "The response is unavailable.");
+    return { id, object: "response", deleted: true };
   });
 
   async function withTextReservation<Protocol, Input>(
@@ -333,6 +396,7 @@ async function failedText(mapFailure: TextFailureMapper, pool: Pool, route: Rout
 async function completeText<T>(
   mapFailure: TextFailureMapper, route: Route, id: string, pool: Pool, reply: FastifyReply, signal: AbortSignal,
   generate: () => Promise<TextEvent<T> & { upstreamId?: string | null }>,
+  afterSettle?: (data: T) => Promise<FastifyReply | void>,
 ) {
   let result;
   try {
@@ -341,6 +405,8 @@ async function completeText<T>(
     return failedText(mapFailure, pool, route, id, reply, signal, { usage: null }, error);
   }
   await settle(pool, route, id, result);
+  const handled = await afterSettle?.(result.data);
+  if (handled) return handled;
   if (reply.raw.destroyed) return reply.hijack();
   return reply.send(result.data);
 }
@@ -417,6 +483,8 @@ function safeResponse(data: OpenAI.Responses.Response) {
 async function handleResponsesStream(
   adapter: ResponsesProtocol, mapFailure: TextFailureMapper, route: Route, id: string,
   body: ResponsesParameters, pool: Pool, reply: FastifyReply, request: FastifyRequest, signal: AbortSignal,
+  present: (data: OpenAI.Responses.Response) => OpenAI.Responses.Response,
+  save: (data: OpenAI.Responses.Response) => Promise<void>,
 ) {
   const result: Result = { usage: null };
   let stream;
@@ -428,7 +496,7 @@ async function handleResponsesStream(
     return failedText(mapFailure, pool, route, id, reply, signal, result, error);
   }
   const raw = openStream(reply, id);
-  let terminal: OpenAI.Responses.ResponseStreamEvent | undefined;
+  let terminal: OpenAI.Responses.ResponseCompletedEvent | OpenAI.Responses.ResponseIncompleteEvent | OpenAI.Responses.ResponseFailedEvent | undefined;
   let sequence = -1;
   try {
     for await (const { data: event, usage, reportedModel, confirmedMicrousd } of stream) {
@@ -438,12 +506,13 @@ async function handleResponsesStream(
       result.usage = usage ?? result.usage;
       if (confirmedMicrousd !== undefined) result.confirmedMicrousd = confirmedMicrousd;
       if (event.type === "error") throw new Error("Upstream response error event");
-      if (event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") {
-        terminal = { ...event, response: safeResponse(event.response) };
+      const frame = "response" in event ? { ...event, response: present(event.response) } : event;
+      if (frame.type === "response.completed" || frame.type === "response.incomplete" || frame.type === "response.failed") {
+        terminal = frame;
         break;
       }
       if (raw.destroyed) break;
-      if (!raw.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)) await once(raw, "drain", { signal });
+      if (!raw.write(`event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`)) await once(raw, "drain", { signal });
     }
   } catch {
     terminal = undefined;
@@ -455,6 +524,15 @@ async function handleResponsesStream(
     request.log.error({ requestId: id }, "Could not settle Responses usage");
     terminal = undefined;
     streamError = "usage_record_failed";
+  }
+  if (terminal) {
+    try {
+      await save(terminal.response);
+    } catch {
+      request.log.error({ requestId: id }, "Could not store streaming response");
+      terminal = undefined;
+      streamError = "response_storage_failed";
+    }
   }
   if (!raw.destroyed) {
     const event = terminal ?? { type: "error", code: streamError, message: "The stream could not be completed.", param: null, sequence_number: sequence + 1 };

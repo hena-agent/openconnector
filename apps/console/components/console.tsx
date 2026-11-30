@@ -158,9 +158,9 @@ function Input({ label, name, value, optional, type = "text", max }: {
 }
 function rate(value?: string | null) { return value == null ? "" : dollars(value, false); }
 
-export function Routing({ locale, data, connections, company, byok, type, selected, model, chatgpt, connection, planModels }: Localized & {
+export function Routing({ locale, data, connections, company, byok, type, selected, model, chatgpt, allowChatgptPreview, connection, planModels }: Localized & {
   data: Data; connections: CompanyConnection[]; company: boolean; byok: boolean; type?: string; selected?: string; model?: string;
-  chatgpt: boolean; connection?: string; planModels: { id: string; models: string[] | null }[];
+  chatgpt: boolean; allowChatgptPreview: boolean; connection?: string; planModels: { id: string; models: string[] | null }[];
 }) {
   const t = words(locale);
   const pid = data.project.id;
@@ -207,7 +207,7 @@ export function Routing({ locale, data, connections, company, byok, type, select
         id: provider.id, label: provider.name, href: `${typePath}&provider=${provider.id}`,
       }))} />
     </section>
-    {(kind === "openai" || plan) && <nav className="auth-methods" aria-label={t("OpenAI 인증 방식", "OpenAI authentication")}>
+    {allowChatgptPreview && (kind === "openai" || plan) && <nav className="auth-methods" aria-label={t("OpenAI 인증 방식", "OpenAI authentication")}>
       <Link aria-current={!plan ? "page" : undefined} href={`${typePath}&provider=openai`}>{t("OpenAI API 키", "OpenAI API key")}</Link>
       <Link aria-current={plan ? "page" : undefined} href={planPath}>{t("ChatGPT로 로그인", "ChatGPT sign-in")}</Link>
     </nav>}

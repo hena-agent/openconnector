@@ -1,0 +1,16 @@
+{
+  "version": "1.0",
+  "services": {
+    "web": {
+      "port": 3000,
+      "command": "sh -c 'unset MIGRATION_DATABASE_URL; export HOST=0.0.0.0 PORT=3000 CONNECTOR_LLM_ONLY=1; exec node apps/api/dist/src/server.js'",
+      "health": {
+        "command": "node -e 'fetch(\"http://127.0.0.1:3000/health\").then(r => { if (!r.ok) process.exitCode = 1 })'"
+      }
+    },
+    "hook:deploy:start:before": {
+      "type": "command",
+      "command": "node apps/api/deploy-migrate.mjs"
+    }
+  }
+}

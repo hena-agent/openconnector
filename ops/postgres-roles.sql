@@ -8,6 +8,8 @@ GRANT USAGE ON SCHEMA public TO connector_runtime, connector_console;
 GRANT SELECT ON public.workspaces, public.projects, public.project_models, public.project_keys,
   public.connections, public.media_jobs, public.requests TO connector_runtime;
 GRANT INSERT, UPDATE ON public.media_jobs, public.requests TO connector_runtime;
+GRANT SELECT, INSERT, DELETE ON public.stored_responses TO connector_runtime;
+GRANT SELECT, INSERT ON public.stored_response_items TO connector_runtime;
 
 GRANT SELECT ON public.workspaces, public.projects, public.project_models, public.requests, public.console_actions
   TO connector_console;

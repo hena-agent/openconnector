@@ -5,6 +5,7 @@ import { isLocale, url } from "../../../lib/locale";
 import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash } from "../../../components/console";
 import type { Section } from "../../../lib/locale";
 import { readUsageFilter } from "../../../lib/usage";
+import { localOAuthPreview } from "../../../lib/origin";
 import { chatgptInventory } from "@connector/api/chatgpt-connections";
 
 type Query = Record<string, string | string[] | undefined>;
@@ -51,7 +52,8 @@ export default async function Page({ params, searchParams }: {
   try { details = await projectDetails(db(), id, filters); }
   catch (error) { if (error instanceof ConsoleNotFound) notFound(); throw error; }
   const connections = section === "providers" ? await listCompanyConnections(db(), id) : [];
-  const chatgpt = section === "providers" && (query.provider === "openai-chatgpt" ||
+  const allowChatgptPreview = localOAuthPreview();
+  const chatgpt = allowChatgptPreview && section === "providers" && (query.provider === "openai-chatgpt" ||
     query.provider === "openai" && query.auth === "chatgpt" ||
     typeof query.model === "string" && details.routes.some((route) => route.id === query.model && route.provider === "openai-chatgpt"));
   const planModels = chatgpt ? await chatgptInventory(db(), id).catch(() => []) : [];
@@ -59,7 +61,7 @@ export default async function Page({ params, searchParams }: {
     {flash}
     {section === "overview" && <Overview locale={locale} data={details} />}
     {section === "providers" && <Routing locale={locale} data={details} connections={connections} company={company} byok={byok}
-      type={one(query.type)} selected={one(query.provider)} model={one(query.model)} chatgpt={chatgpt}
+      type={one(query.type)} selected={one(query.provider)} model={one(query.model)} chatgpt={chatgpt} allowChatgptPreview={allowChatgptPreview}
       connection={one(query.connection)} planModels={planModels} />}
     {section === "keys" && <Keys locale={locale} data={details} apiBase={configuredApiBase()} byok={byok} />}
     {section === "usage" && <Usage locale={locale} data={details} filters={filters} />}

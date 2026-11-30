@@ -1,0 +1,11 @@
+.git
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/.env*
+**/.dev.vars*
+**/.wrangler
+**/playwright-report
+**/test-results
+.playwright-mcp
