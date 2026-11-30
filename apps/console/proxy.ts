@@ -1,0 +1,42 @@
+import { NextResponse, type NextRequest } from "next/server";
+
+export function proxy(request: NextRequest) {
+  const host = `connector.localhost:${process.env.ADMIN_PORT || "3040"}`;
+  const path = request.nextUrl.pathname;
+  if (request.method === "GET" && path === "/auth/callback" &&
+      request.headers.get("host") === `127.0.0.1:${process.env.ADMIN_PORT || "3040"}`) return NextResponse.next();
+  if (request.headers.get("host") !== host ||
+      (request.method === "POST" && request.headers.get("origin") !== `http://${host}`)) {
+    return new NextResponse(null, { status: 403, headers: { "cache-control": "no-store" } });
+  }
+  if (!/^\/(?:ko|en)(?:\/|$)/.test(path)) {
+    const locale = /^en\b/i.test(request.headers.get("accept-language") ?? "") ? "en" : "ko";
+    const url = new URL(`http://${host}`);
+    url.pathname = `/${locale}${path === "/" ? "" : path}`;
+    url.search = request.nextUrl.search;
+    return NextResponse.redirect(url);
+  }
+  const nonce = btoa(crypto.randomUUID());
+  const development = process.env.NODE_ENV !== "production";
+  const policy = [
+    "default-src 'none'",
+    `script-src 'self' 'nonce-${nonce}'${development ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "font-src 'self'", "connect-src 'self'",
+    "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'",
+  ].join("; ");
+  const headers = new Headers(request.headers);
+  headers.set("content-security-policy", policy);
+  headers.set("x-nonce", nonce);
+  headers.set("x-console-path", path);
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set("content-security-policy", policy);
+  response.headers.set("cache-control", "no-store");
+  response.headers.set("referrer-policy", "same-origin");
+  response.headers.set("cross-origin-opener-policy", "same-origin");
+  response.headers.set("cross-origin-resource-policy", "same-origin");
+  response.headers.set("x-content-type-options", "nosniff");
+  response.headers.set("x-frame-options", "DENY");
+  return response;
+}
+
+export const config = { matcher: ["/((?!_next/).*)"] };

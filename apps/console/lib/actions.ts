@@ -1,0 +1,236 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import {
+  activateByok, changeConnection, CompanyKeyRequired, CompanyKeyUnavailable, ConsoleNotFound,
+  createProject, DefaultByokLocked, deleteCompanyModel, issueProjectKey, ModelConflict, renameProject, revokeProjectKey,
+  saveCompanyConnection, saveCompanyModel, selectDefaultModel, SharedCompanyConnection, StaleConnection, updateBudget, VaultUnavailable, type CompanyModelForm,
+} from "@connector/api/console-store";
+import { usdMicros } from "@connector/api/money";
+import { isProviderId, providerCatalog, validModelRouting, validProviderApiKey, type AuthMode } from "@connector/api/provider-catalog";
+import { verifyProviderApiKey } from "@connector/api/verify-api-key";
+import { isLocale, url, type Locale, type Section } from "./locale";
+import { activeSessionId, companyKey, db, endSession, requireSession, signIn, validId, vault } from "./server";
+import { startChatgpt } from "./chatgpt";
+import { disconnectChatgpt } from "@connector/api/chatgpt-connections";
+
+function localeOf(locale: Locale) { if (!isLocale(locale)) throw new Error("Invalid locale"); return locale; }
+class Invalid extends Error {}
+class ProviderKeyRejected extends Error {}
+function field(form: FormData, key: string) {
+  const entries = form.getAll(key);
+  if (entries.length !== 1 || typeof entries[0] !== "string") throw new Invalid();
+  return entries[0].trim();
+}
+function id(value: string) { if (!validId(value)) throw new Invalid(); return value.toLowerCase(); }
+function name(value: string, max = 80) {
+  if (!value || [...value].length > max || /\p{Cc}/u.test(value)) throw new Invalid();
+  return value;
+}
+function positive(value: string, max = 2_147_483_647) {
+  if (!/^\d{1,10}$/.test(value) || Number(value) < 1 || Number(value) > max) throw new Invalid();
+  return Number(value);
+}
+function amount(value: string) { try { return usdMicros(value); } catch { throw new Invalid(); } }
+function provider(value: string) {
+  if (!isProviderId(value)) throw new Invalid();
+  return value;
+}
+function modelForm(form: FormData): CompanyModelForm {
+  const descriptor = providerCatalog[provider(field(form, "provider"))];
+  const model = field(form, "model");
+  const modelId = field(form, "model_id");
+  const routingTarget = descriptor.routingTarget ? field(form, "routing_target") : undefined;
+  if (!validModelRouting(descriptor.id, model, routingTarget)) throw new Invalid();
+  const common = { model, modelId: modelId ? id(modelId) : null, providerKey: null,
+    connectionId: id(field(form, "connection_id")),
+    priceVersion: name(field(form, "price_version")) };
+  if (descriptor.capability === "chat") {
+    if (descriptor.id === "openai-chatgpt") return { ...common, provider: descriptor.id,
+      priceVersion: "chatgpt-plan", contextLimit: 1, outputLimit: 1, inputRate: 0n, outputRate: 0n, cachedInputRate: null };
+    const contextLimit = positive(field(form, "context_limit"));
+    const outputLimit = positive(field(form, "output_limit"), contextLimit);
+    const inputRate = amount(field(form, "input_rate"));
+    const cache = field(form, "cached_input_rate");
+    const cachedInputRate = cache ? amount(cache) : null;
+    if (cachedInputRate !== null && cachedInputRate > inputRate) throw new Invalid();
+    return { ...common, provider: descriptor.id, routingTarget, contextLimit, outputLimit, inputRate, cachedInputRate, outputRate: amount(field(form, "output_rate")) };
+  }
+  const alias = field(form, "alias");
+  if (!new RegExp(`^${descriptor.prefix}/[a-z0-9][a-z0-9._-]{0,90}$`).test(alias)) throw new Invalid();
+  const unitRate = amount(field(form, "unit_rate"));
+  if (descriptor.capability === "image") return { ...common, alias, provider: descriptor.id, unitRate };
+  const voiceId = field(form, "voice_id");
+  const voiceAlias = field(form, "voice_alias");
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(voiceId) || !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(voiceAlias)) throw new Invalid();
+  return { ...common, alias, provider: descriptor.id, unitRate, voiceId, voiceAlias, maxTextLength: positive(field(form, "max_text_length"), 5000),
+    maxUnitsPerByte: positive(field(form, "max_units_per_byte"), 10) };
+}
+
+function reason(error: unknown) {
+  if (error instanceof Invalid || error instanceof RangeError) return "invalid";
+  if (error instanceof ProviderKeyRejected) return "provider-key-rejected";
+  if (error instanceof CompanyKeyUnavailable) return "encryption";
+  if (error instanceof CompanyKeyRequired) return "key-required";
+  if (error instanceof ModelConflict) return "conflict";
+  if (error instanceof DefaultByokLocked) return "byok-default";
+  if (error instanceof SharedCompanyConnection) return "shared-connection";
+  if (error instanceof VaultUnavailable) return "vault";
+  if (error instanceof StaleConnection) return "stale";
+  if (error instanceof ConsoleNotFound) return "missing";
+  return "failed";
+}
+
+export async function login(locale: Locale, form: FormData) {
+  const next = localeOf(locale);
+  const error = await signIn(String(form.get("token") ?? ""));
+  redirect(error ? `/${next}/login?error=${error}` : `/${next}`);
+}
+export async function logout(locale: Locale) {
+  await endSession();
+  redirect(`/${localeOf(locale)}/login`);
+}
+export async function connectChatgpt(locale: Locale, project: string, form: FormData) {
+  const admin = await activeSessionId();
+  if (!admin) redirect(`/${localeOf(locale)}/login`);
+  localeOf(locale);
+  const target = `${url(locale, "providers", id(project))}?type=chat&provider=openai&auth=chatgpt`;
+  let authorization: string;
+  try {
+    const connection = form.has("connection_id") ? id(field(form, "connection_id")) : undefined;
+    if (!connection && field(form, "accept_policy") !== "yes") throw new Invalid();
+    authorization = await startChatgpt(project, locale, admin, connection);
+  } catch { redirect(`${target}&error=chatgpt-failed`); }
+  redirect(authorization);
+}
+
+export async function removeChatgptSession(locale: Locale, project: string, form: FormData) {
+  await requireSession(localeOf(locale));
+  const p = id(project);
+  const path = url(locale, "providers", p);
+  let outcome: string;
+  try {
+    const key = companyKey();
+    if (!key) throw new CompanyKeyUnavailable();
+    const confirmed = await disconnectChatgpt(db(), key, p, id(field(form, "connection_id")));
+    outcome = confirmed === false ? "notice=chatgpt-revocation-unconfirmed" : "notice=chatgpt-disconnected";
+  } catch { outcome = "error=chatgpt-failed"; }
+  revalidatePath(path);
+  redirect(`${path}?type=chat&provider=openai&auth=chatgpt&${outcome}#company-connections`);
+}
+export async function addProject(locale: Locale, form: FormData) {
+  await requireSession(localeOf(locale));
+  let project: string;
+  try {
+    const parent = field(form, "workspace");
+    project = await createProject(db(), name(field(form, "name")), parent === "new" ? null : id(parent));
+  } catch (error) {
+    redirect(`${url(locale, "projects")}?error=${reason(error)}`);
+  }
+  revalidatePath(`/${locale}/projects`);
+  redirect(`${url(locale, "providers", project)}?notice=project-created`);
+}
+
+type Mutation = "rename" | "save-model" | "delete-model" | "default-model" | "revoke-key" | "budget" | "byok-connect" | "byok-disable" | "use-company";
+const destinations: Record<Mutation, Section> = {
+  rename: "overview", "save-model": "providers", "delete-model": "providers", "default-model": "providers", "revoke-key": "keys",
+  budget: "usage", "byok-connect": "providers", "byok-disable": "providers", "use-company": "providers",
+};
+export async function update(locale: Locale, project: string, mutation: Mutation, form: FormData) {
+  await requireSession(localeOf(locale));
+  const p = id(project);
+  if (!Object.hasOwn(destinations, mutation)) throw new Error("Invalid console action");
+  const target = url(locale, destinations[mutation], p);
+  let errorCode: string | undefined;
+  try {
+    const pool = db();
+    switch (mutation) {
+      case "rename": await renameProject(pool, p, name(field(form, "name"))); break;
+      case "save-model": await saveCompanyModel(pool, p, undefined, modelForm(form)); break;
+      case "delete-model": {
+        const expected = field(form, "is_default");
+        if (expected !== "yes" && expected !== "no") throw new Invalid();
+        await deleteCompanyModel(pool, p, id(field(form, "model_id")), expected === "yes");
+        break;
+      }
+      case "default-model": await selectDefaultModel(pool, p, id(field(form, "model_id"))); break;
+      case "revoke-key": await revokeProjectKey(pool, p, id(field(form, "key_id"))); break;
+      case "budget": {
+        const target = field(form, "target");
+        if (target !== "workspace" && target !== "project") throw new Invalid();
+        await updateBudget(pool, p, target, amount(field(form, "amount")));
+        break;
+      }
+      case "byok-connect": {
+        const raw = field(form, "connection");
+        const providerKey = field(form, "provider_key");
+        if (field(form, "scoped") !== "yes" || !/^[!-~]{16,512}$/.test(providerKey)) throw new Invalid();
+        await activateByok(pool, vault(), {
+          projectId: p, provider: provider(field(form, "provider")), expected: raw === "company" ? null : id(raw), providerKey,
+          requestLimit: positive(field(form, "request_limit"), 10000), unitLimit: positive(field(form, "unit_limit"), 1_000_000_000),
+        });
+        break;
+      }
+      case "byok-disable":
+      case "use-company":
+        await changeConnection(pool, p, provider(field(form, "provider")), mutation === "use-company", id(field(form, "connection")));
+        break;
+    }
+  } catch (error) { errorCode = reason(error); }
+  if (!errorCode) revalidatePath(target.split("?")[0]);
+  const selected = form.get("provider");
+  const planConnection = form.get("connection_id");
+  const scope = destinations[mutation] === "providers" && selected === "openai-chatgpt"
+    ? `type=chat&provider=openai&auth=chatgpt&${typeof planConnection === "string" && validId(planConnection) ? `connection=${planConnection}&` : ""}`
+    : destinations[mutation] === "providers" && typeof selected === "string" && isProviderId(selected)
+    ? `type=${providerCatalog[selected].capability}&provider=${selected}&` : "";
+  redirect(`${target}?${scope}${errorCode ? `error=${errorCode}` : mutation === "delete-model" ? "notice=model-deleted" : "notice=saved"}`);
+}
+
+export async function saveConnection(locale: Locale, project: string, selected: string, rotates: boolean, mode: AuthMode, form: FormData) {
+  await requireSession(localeOf(locale));
+  const p = id(project);
+  const kind = provider(selected);
+  const target = url(locale, "providers", p);
+  let errorCode: string | undefined;
+  let saved: string | undefined;
+  try {
+    const input = { provider: kind, name: rotates ? "" : name(field(form, "name")) };
+    if (mode === "workload-identity" && !rotates) {
+      saved = await saveCompanyConnection(db(), p, companyKey(), { ...input, workloadProfile: field(form, "workload_profile") });
+    } else {
+      if (mode !== "api-key") throw new Invalid();
+      if (kind === "opencode-go" && field(form, "go_extra_usage_off") !== "yes") throw new Invalid();
+      const providerKey = field(form, "provider_key");
+      if (!validProviderApiKey(kind, providerKey)) throw new Invalid();
+      const key = companyKey();
+      if (!key) throw new CompanyKeyUnavailable();
+      const replaces = rotates ? id(field(form, "connection_id")) : undefined;
+      const verification = await verifyProviderApiKey(kind, providerKey);
+      if (verification === "rejected") throw new ProviderKeyRejected();
+      saved = await saveCompanyConnection(db(), p, key, {
+        ...input, providerKey, replaces, apiKeyVerified: verification === "verified",
+      });
+    }
+  } catch (error) { errorCode = reason(error); }
+  if (!errorCode) revalidatePath(target);
+  const outcome = new URLSearchParams({ type: providerCatalog[kind].capability, provider: kind });
+  if (errorCode) outcome.set("error", errorCode);
+  else {
+    outcome.set("notice", rotates ? "connection-rotated" : "connection-created");
+    if (saved) outcome.set("connection", saved);
+  }
+  redirect(`${target}?${outcome}#company-connections`);
+}
+
+export async function issueKey(locale: Locale, project: string, _previous: { key?: string; error?: boolean }, _form: FormData):
+Promise<{ key?: string; error?: boolean }> {
+  await requireSession(localeOf(locale));
+  try {
+    const key = await issueProjectKey(db(), id(project));
+    revalidatePath(url(locale, "keys", project));
+    return { key };
+  }
+  catch { return { error: true }; }
+}

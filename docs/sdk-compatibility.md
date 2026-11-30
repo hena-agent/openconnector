@@ -1,0 +1,109 @@
+# OpenAI 호환 클라이언트
+
+기존 SDK에 `http://127.0.0.1:3000/v1`과 OpenConnector **프로젝트 API 키**를 넣으세요. 공급자 키는 앱에 넣지 않습니다. `/v1/models`에서 프로젝트에 등록된 모델 ID와 별칭을 확인할 수 있습니다. 아직 활성화하지 않은 모델을 클라이언트 설정에 넣어도 호출할 수 없습니다.
+
+| 엔드포인트 | 지원 범위 | 아직 지원하지 않는 예 |
+| --- | --- | --- |
+| `POST /chat/completions` | 텍스트, 함수 도구 호출·결과, SSE, `max_tokens`와 `max_completion_tokens`, 스트리밍 사용량 | 이미지·오디오 입력, 새 호출에서 OpenAI 응답 저장, `n > 1`, 호스팅 도구, 우선 서비스 |
+| `POST /responses` | 텍스트, 함수 호출·결과 아이템과 이름 있는 SSE 이벤트, 토큰 사용량, 암호화된 reasoning 아이템 재전송 | `previous_response_id`, 서버 보관·대화 객체, 백그라운드 실행, 호스팅 도구, 멀티모달 입력 |
+| `POST /images/generations` | Seedream 텍스트→이미지 한 장(`auto`는 2048×2048), 기본 `data[].b64_json`, 선택 `data[].url` | 다른 크기, 배치, 편집, 스트리밍 |
+| `POST /audio/speech` | ElevenLabs 텍스트→MP3, `audio/mpeg` 바이트, 프로젝트 음성 별칭 | 다른 오디오 포맷, 오디오 SSE, 실시간 음성, 음성 복제 |
+
+표의 경로는 `/v1` 기준입니다. 지원하는 필드라도 실제 공급자 모델에 따라 유효한 값이 다를 수 있습니다. 계약 밖 옵션은 `400`으로 거절합니다. 텍스트 요청 본문은 최대 2 MiB입니다. Responses는 `store:false`로 실행하므로 도구 결과를 보낼 때 필요한 대화 및 함수 호출 아이템을 `input`에 함께 넣습니다.
+
+텍스트 공급자는 두 텍스트 경로를 제공합니다. [공급자별 지원 범위](opencode-provider-parity.md)를 확인하세요. Responses 변환 경로에서는 reasoning 아이템을 재전송할 수 없습니다. 미지원 경로·기능은 `400 unsupported_endpoint` 또는 `400 unsupported_feature`로 거절하며 공급자를 호출하거나 예산을 예약하지 않습니다. **OpenCode Go** 모델을 선택한 코딩 앱은 [대화별 `x-opencode-session` 헤더](provider-architecture.md#opencode-go-console-mistral)를 보내야 합니다.
+
+Responses를 스트리밍할 때는 `response.completed` 이벤트의 `response.output`에 있는 원본 아이템을 후속 요청에 넣으세요. SDK가 로컬에서 추가하는 `parsed_arguments` 같은 필드는 API 입력이 아닙니다. `call_id`는 불투명한 값이므로 그대로 전달합니다.
+
+```ts
+const model = "chat/your-model"; // 프로젝트에 등록한 Claude 또는 Gemini 별칭
+const input = [{ role: "user" as const, content: "현재 서비스 상태를 확인해 줘." }];
+const tools = [{
+  type: "function" as const, name: "get_status", strict: false,
+  parameters: { type: "object", properties: {}, additionalProperties: false },
+}];
+const response = await client.responses.create({ model, input, tools, store: false });
+const calls = response.output.filter((item) => item.type === "function_call");
+if (calls.length) {
+  const results = calls.map((call) => {
+    if (call.name !== "get_status") throw new Error("Unknown tool");
+    return { type: "function_call_output" as const, call_id: call.call_id, output: '{"status":"ready"}' };
+  });
+  const followup = await client.responses.create({ model, input: [...input, ...response.output, ...results], tools, store: false });
+  console.log(followup.output_text);
+}
+```
+
+이미지와 음성의 표준 호출은 백그라운드 워커에서 실행하고 결과가 올 때까지 기다립니다. 오래 걸릴 작업은 처음부터 `/v1/jobs/images`나 `/v1/jobs/speech`를 사용하세요. 표준 호출이 대기 제한에 걸리면 `x-connector-job-id`로 `/v1/jobs/{id}`를 조회할 수 있습니다. 통신 오류 뒤 같은 작업을 다시 보내야 한다면 처음부터 `Idempotency-Key`를 설정하고 재시도에도 같은 값을 사용하세요. 키 없이 연결이 끊기면 재시도가 별도 생성으로 처리될 수 있습니다. URL로 받은 결과는 5분 동안 유효합니다.
+
+## Python SDK, Vercel AI SDK, LangChain
+
+아래 세 클라이언트에서 **Anthropic·Gemini 각각** Chat Completions와 Responses의 **스트리밍 → 함수 도구 호출 → 결과 전달 → 후속 응답**, 그리고 게이트웨이 사용량 정산까지 모의 공급자로 검증했습니다. 이미지·음성이나 실제 공급자 인증은 이 검증 범위가 아닙니다.
+
+| 클라이언트 | 검증 버전 | 게이트웨이 설정 |
+| --- | --- | --- |
+| OpenAI Python | `openai` 3.59.0 | `OpenAI(base_url=…, api_key=…)`. `chat.completions.create` 또는 `responses.create`를 사용합니다. |
+| Vercel AI SDK | `ai` 7.0.181, `@ai-sdk/openai` 4.0.113 | `createOpenAI({ baseURL, apiKey })`로 만든 공급자의 `.chat(alias)` 또는 `.responses(alias)`를 사용합니다. |
+| LangChain Python | `langchain-openai` 1.8.5 | `ChatOpenAI(model=alias, base_url=…, api_key=…, use_responses_api=…)`를 사용합니다. `False`는 Chat Completions, `True`는 Responses입니다. |
+
+Responses에서는 `store: false`를 지정하고 호출과 결과를 대화에 함께 재전송하세요. Vercel은 `providerOptions.openai.store: false`, LangChain은 `store=False`와 `use_previous_response_id=False`로 설정합니다. 테스트에서는 공급자 공통 범위의 함수 도구(`strict: false`)만 사용했습니다. AI SDK의 Responses 도구 루프와 LangChain의 설정 예는 [Vercel 테스트](../apps/api/test/clients/verify-vercel.ts) 및 [Python 테스트](../apps/api/test/clients/verify-python.py)를 참고하세요.
+
+테스트 DB를 준비한 뒤 다음 명령으로 재현할 수 있습니다. Python 검증에는 `uv`가 필요하며, `TEST_UV`를 생략하면 해당 두 Python 검증만 건너뜁니다.
+
+```bash
+TEST_DATABASE_URL=postgres://connector:connector@127.0.0.1:55432/connector \
+TEST_UV="$(command -v uv)" \
+pnpm --filter @connector/api exec tsx --test --test-name-pattern='SDKs complete' test/chat.test.ts
+```
+
+## Pi
+
+[Pi 모델 설정](https://docs.pi.dev/latest/models#configure-a-compatible-endpoint)에 따라 `models.json`에 추가합니다. `YOUR_MODEL_ID`, 컨텍스트와 출력 한도는 프로젝트의 실제 설정으로 바꿉니다. 실행 환경에 `CONNECTOR_API_KEY`를 설정합니다.
+
+```json
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "connector": {
+      "baseUrl": "http://127.0.0.1:3000/v1",
+      "api": "openai-completions",
+      "apiKey": "$CONNECTOR_API_KEY",
+      "models": [
+        { "id": "YOUR_MODEL_ID", "contextWindow": 32768, "maxTokens": 4096 }
+      ]
+    }
+  }
+}
+```
+
+## OpenCode
+
+[OpenCode 커스텀 공급자](https://opencode.ai/docs/providers#custom)에 따라 아래 V2 설정을 적용합니다. `modelID`에는 프로젝트의 실제 모델 ID 또는 별칭을 넣고, 토큰 한도와 도구 지원 설정은 사용하는 모델에 맞춥니다. OpenCode 서버 실행 환경에 `CONNECTOR_API_KEY`를 설정합니다.
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "connector": {
+      "env": ["CONNECTOR_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://127.0.0.1:3000/v1" },
+      "models": {
+        "chat": {
+          "modelID": "chat/primary",
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+          "limit": { "context": 32768, "output": 4096 }
+        }
+      }
+    }
+  }
+}
+```
+
+`/models`에서 `connector/chat`을 선택하거나 `opencode run --model connector/chat "짧게 인사해 줘."`로 호출할 수 있습니다. 실제 생성 요청에는 비용이 들 수 있습니다.
+
+## 검증 방법
+
+OpenAI JavaScript SDK의 Chat Completions·Responses JSON/SSE, 이미지 Base64/URL, MP3 응답을 통합 테스트에서 확인했습니다. Anthropic·Gemini의 두 텍스트 경로에서는 같은 SDK로 함수 도구를 호출하고 그 결과를 재전송해 후속 답변과 사용량 정산을 모의 검증했습니다. 별도로 Pi 1.6.0, OpenCode 1.19.1 및 **OpenCode V2 2.4.1**에서 실제 CLI로 **Chat Completions 스트리밍 → 읽기 도구 호출 → 결과 반환 → 후속 답변**을 확인했습니다. V2에서는 위와 같은 `modelID` 매핑으로 프로젝트 별칭을 호출하고 게이트웨이 사용량이 정산되는 것까지 확인했습니다. CLI 검증은 Responses나 네이티브 공급자 전송 모드까지 포함하지 않습니다.
+
+`TEST_DATABASE_URL`에 테스트 DB 주소를 설정하고 `TEST_PI_CLI` 또는 `TEST_OPENCODE_CLI`에 설치된 CLI의 절대 경로를 지정한 뒤 `pnpm test`를 실행하면 임시 디렉터리에서 읽기 전용 테스트를 재현할 수 있습니다. V1 OpenCode를 검증할 때만 `TEST_OPENCODE_LEGACY=1`을 추가합니다. 테스트는 공급자 응답을 모의하므로 실제 공급자 키나 유료 호출이 필요하지 않습니다.

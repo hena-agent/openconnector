@@ -1,0 +1,465 @@
+import { randomUUID } from "node:crypto";
+import type { Pool, PoolClient } from "pg";
+import { isWorkerCiphertext } from "../byok.js";
+import type { ByokWriter, ProviderId } from "../byok.js";
+import { hashProjectKey, newProjectKey } from "../secrets.js";
+import { insertCompanyConnection } from "../company-connections.js";
+import { providerCatalog, qualifiedTextModelId, supportsWorkloadIdentity, validModelRouting, validProviderApiKey, workloadProfileName, type AuthMode, type ChatProviderId } from "../providers/catalog.js";
+import { lockWorkspace, recentUsage, transaction } from "../store.js";
+import type { UsageFilter } from "../store.js";
+export type { UsageFilter } from "../store.js";
+import type { Pricing } from "../money.js";
+
+type Action = "byok_connected" | "byok_rotated" | "byok_revoked" | "company_selected" | "key_issued" |
+  "key_revoked" | "project_budget_changed" | "workspace_budget_changed" | "project_created" | "project_renamed" |
+  "company_model_saved" | "company_model_deleted" | "default_model_changed" | "company_connection_created" | "company_connection_rotated";
+
+export class ConsoleNotFound extends Error {}
+export class VaultUnavailable extends Error {}
+export class StaleConnection extends Error {}
+export class CompanyKeyUnavailable extends Error {}
+export class CompanyKeyRequired extends Error {}
+export class ModelConflict extends Error {}
+export class DefaultByokLocked extends Error {}
+export class SharedCompanyConnection extends Error {}
+
+export interface ProjectSummary {
+  id: string;
+  name: string | null;
+  workspace_id: string;
+  project_budget: string;
+  workspace_budget: string;
+}
+
+export interface ConsoleRoute {
+  id: string;
+  is_default: boolean;
+  provider: ProviderId;
+  capability: "chat" | "image" | "speech";
+  provider_model: string;
+  routing_target: string | null;
+  alias: string;
+  legacy_alias: string | null;
+  qualified_only: boolean;
+  connection_id: string;
+  byok_connection_id: string | null;
+  disabled_at: Date | null;
+  daily_request_limit: number | null;
+  daily_unit_limit: string | null;
+  daily_calls: string;
+  daily_units: string;
+  minimum_unit_limit: number;
+  price_version: string;
+  input_rate: string | null;
+  output_rate: string | null;
+  cached_input_rate: string | null;
+  context_limit: number | null;
+  output_limit: number | null;
+  unit_rate: string | null;
+  voice_id: string | null;
+  voice_alias: string | null;
+  max_text_length: number | null;
+  max_units_per_byte: number | null;
+}
+
+async function audit(client: PoolClient, projectId: string, action: Action, target: string) {
+  await client.query("INSERT INTO console_actions (project_id,action,target_id) VALUES ($1,$2,$3)", [projectId, action, target]);
+}
+
+const projectSelect = `
+  SELECT p.id,p.name,p.workspace_id,p.monthly_budget_microusd AS project_budget,w.monthly_budget_microusd AS workspace_budget
+  FROM projects p JOIN workspaces w ON p.workspace_id=w.id
+`;
+
+async function lockProject(client: PoolClient, projectId: string) {
+  const { rows: [project] } = await client.query<ProjectSummary>(`${projectSelect} WHERE p.id=$1`, [projectId]);
+  if (!project) throw new ConsoleNotFound();
+  await lockWorkspace(client, project.workspace_id);
+  const { rows: [current] } = await client.query<ProjectSummary>(`${projectSelect} WHERE p.id=$1 AND p.workspace_id=$2`, [projectId, project.workspace_id]);
+  if (!current) throw new ConsoleNotFound();
+  return current;
+}
+
+export async function listProjects(pool: Pool) {
+  return (await pool.query<ProjectSummary>(`${projectSelect} ORDER BY p.workspace_id,p.id`)).rows;
+}
+
+export interface CompanyConnection {
+  id: string;
+  provider: ProviderId;
+  name: string;
+  auth_mode: AuthMode;
+  shared: boolean;
+  api_key_verified_at: Date | null;
+  disabled_at: Date | null;
+}
+
+export async function listCompanyConnections(pool: Pool, project: string) {
+  const { rows } = await pool.query<CompanyConnection>(`
+    SELECT a.connection_id AS id,a.provider,a.name,c.auth_mode,c.api_key_verified_at,c.disabled_at,EXISTS (
+      SELECT 1 FROM project_company_connections other WHERE other.workspace_id=a.workspace_id
+      AND other.connection_id=a.connection_id AND other.project_id<>a.project_id
+    ) AS shared
+    FROM project_company_connections a JOIN connections c ON c.id=a.connection_id
+    WHERE a.project_id=$1 AND (c.disabled_at IS NULL OR a.provider='openai-chatgpt')
+    ORDER BY a.name,a.connection_id
+  `, [project]);
+  return rows;
+}
+
+async function selectableConnection(client: PoolClient, project: ProjectSummary, provider: ProviderId, id: string) {
+  const { rows: [row] } = await client.query<{ name: string; shared: boolean; auth_mode: AuthMode }>(`
+    SELECT a.name,c.auth_mode,EXISTS (
+      SELECT 1 FROM project_company_connections other WHERE other.workspace_id=a.workspace_id
+      AND other.connection_id=a.connection_id AND other.project_id<>a.project_id
+    ) AS shared
+    FROM project_company_connections a JOIN connections c ON c.id=a.connection_id
+    WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.provider=$3 AND a.connection_id=$4 AND c.disabled_at IS NULL
+  `, [project.workspace_id, project.id, provider, id]);
+  if (!row) throw new ConsoleNotFound();
+  return row;
+}
+
+export async function saveCompanyConnection(pool: Pool, projectId: string, key: Buffer | undefined, form: {
+  provider: ProviderId; name: string;
+} & ({ providerKey: string; replaces?: string; apiKeyVerified?: boolean } | { workloadProfile: string })) {
+  if (!key) throw new CompanyKeyUnavailable();
+  const federated = "workloadProfile" in form;
+  if (federated && (!supportsWorkloadIdentity(form.provider) || !workloadProfileName.test(form.workloadProfile))) {
+    throw new RangeError("Invalid workload identity profile");
+  }
+  if (!federated && !validProviderApiKey(form.provider, form.providerKey)) throw new RangeError("Invalid provider API key");
+  const replaces = "replaces" in form ? form.replaces : undefined;
+  return transaction(pool, async (client) => {
+    const project = await lockProject(client, projectId);
+    const old = replaces ? await selectableConnection(client, project, form.provider, replaces) : null;
+    if (old?.shared) throw new SharedCompanyConnection();
+    if (old && (old.auth_mode !== "api-key" || federated)) throw new RangeError("Cannot change authentication mode during rotation");
+    const id = await insertCompanyConnection(client, {
+      workspaceId: project.workspace_id, projectId, provider: form.provider, name: old?.name ?? form.name, key,
+      authMode: federated ? "workload-identity" : "api-key", credential: federated ? form.workloadProfile : form.providerKey,
+      apiKeyVerified: !federated && form.apiKeyVerified,
+    });
+    if (replaces) {
+      await client.query("UPDATE project_models SET connection_id=$3 WHERE project_id=$1 AND connection_id=$2", [
+        projectId, replaces, id,
+      ]);
+      // Retire rather than update in place: queued requests still reference the old ID.
+      await client.query("UPDATE connections SET disabled_at=clock_timestamp(),credential=NULL WHERE id=$1 AND payer='company'", [replaces]);
+    }
+    await audit(client, projectId, old ? "company_connection_rotated" : "company_connection_created", id);
+    return id;
+  });
+}
+
+export async function readProviderSetup(pool: Pool, project: string, provider: ProviderId) {
+  const { rows: [row] } = await pool.query<{
+    model: string | null;
+    alias: string | null;
+    voice_alias: string | null;
+    payer: "company" | "byok" | null;
+    connection_found: boolean;
+    disabled_at: Date | null;
+  }>(`
+    SELECT m.provider_model AS model, m.alias, m.voice_alias,
+      CASE WHEN m.id IS NULL THEN NULL WHEN m.byok_connection_id IS NOT NULL THEN 'byok' ELSE 'company' END AS payer,
+      c.id IS NOT NULL AS connection_found, c.disabled_at
+    FROM projects p
+    LEFT JOIN project_models m
+      ON m.project_id=p.id AND m.workspace_id=p.workspace_id AND m.provider=$2 AND m.is_default
+    LEFT JOIN connections c
+      ON c.id=coalesce(m.byok_connection_id,m.connection_id) AND c.workspace_id=p.workspace_id AND c.provider=m.provider
+      AND ((m.byok_connection_id IS NULL AND c.payer='company' AND c.owner_project_id IS NULL)
+        OR (m.byok_connection_id IS NOT NULL AND c.payer='byok' AND c.owner_project_id=p.id))
+    WHERE p.id=$1
+  `, [project, provider]);
+  if (!row) throw new ConsoleNotFound();
+  return {
+    model: row.model, alias: row.alias, voiceAlias: row.voice_alias, payer: row.payer,
+    connection: !row.payer ? "unconfigured" as const : !row.connection_found ? "unknown" as const :
+      row.disabled_at ? "unavailable" as const : "ready" as const,
+  };
+}
+
+export async function projectDetails(pool: Pool, id: string, usageFilter?: UsageFilter) {
+  const { rows: [project] } = await pool.query<ProjectSummary>(`${projectSelect} WHERE p.id=$1`, [id]);
+  if (!project) throw new ConsoleNotFound();
+  const [routes, keys, spend, usage, auditTrail] = await Promise.all([
+    pool.query<ConsoleRoute>(`
+      SELECT m.id,m.is_default,m.provider,m.capability,m.provider_model,coalesce(m.qualified_alias,m.alias) AS alias,
+        CASE WHEN m.qualified_alias IS NOT NULL THEN m.alias END AS legacy_alias,m.qualified_only,
+        m.connection_id,m.byok_connection_id,c.disabled_at,
+        m.price_version,m.input_rate,m.output_rate,m.cached_input_rate,m.context_limit,m.output_limit,m.unit_rate,m.routing_target,
+        m.voice_id,m.voice_alias,m.max_text_length,m.max_units_per_byte,
+        c.daily_request_limit,c.daily_unit_limit,used.daily_calls,used.daily_units,
+        CASE WHEN m.capability='chat' THEN m.context_limit + 1::bigint ELSE 1 END::float8 AS minimum_unit_limit
+      FROM project_models m LEFT JOIN connections c ON c.id=m.byok_connection_id
+      CROSS JOIN LATERAL (
+        SELECT count(*) AS daily_calls,coalesce(sum(reserved_units),0) AS daily_units FROM requests r
+        WHERE r.project_id=m.project_id AND r.provider=m.provider AND r.payer='byok' AND r.state<>'not_sent'
+          AND r.quota_day=(now() AT TIME ZONE 'UTC')::date
+      ) used
+      WHERE m.project_id=$1 ORDER BY array_position(ARRAY['chat','image','speech'], m.capability),m.is_default DESC,m.alias
+    `, [id]),
+    pool.query<{ id: string; created_at: Date; revoked_at: Date | null }>(
+      "SELECT id,created_at,revoked_at FROM project_keys WHERE project_id=$1 ORDER BY created_at DESC,id LIMIT 50", [id],
+    ),
+    pool.query<{ settled: string; reserved: string; workspace_settled: string; workspace_reserved: string }>(`
+      SELECT
+        coalesce(sum(spend) FILTER (WHERE project_id=$2),0) AS settled,
+        coalesce(sum(held) FILTER (WHERE project_id=$2),0) AS reserved,
+        coalesce(sum(spend),0) AS workspace_settled,coalesce(sum(held),0) AS workspace_reserved
+      FROM (
+        SELECT project_id,
+          CASE WHEN state='settled' THEN coalesce(confirmed_microusd,calculated_microusd,reserved_microusd) ELSE 0 END AS spend,
+          CASE WHEN state IN ('pending','unconfirmed') THEN reserved_microusd ELSE 0 END AS held
+        FROM requests WHERE workspace_id=$1 AND payer='company' AND budget_month=date_trunc('month',now() AT TIME ZONE 'UTC')::date
+      ) budget
+    `, [project.workspace_id, id]),
+    recentUsage(pool, { workspace_id: project.workspace_id, project_id: id }, usageFilter),
+    pool.query<{ action: Action; target_id: string; created_at: Date }>(
+      "SELECT action,target_id,created_at FROM console_actions WHERE project_id=$1 ORDER BY id DESC LIMIT 12", [id],
+    ),
+  ]);
+  return { project, routes: routes.rows, keys: keys.rows, spend: spend.rows[0], usage, audit: auditTrail.rows };
+}
+
+export async function createProject(pool: Pool, name: string, parent: string | null) {
+  const id = randomUUID();
+  const workspace = parent ?? randomUUID();
+  await transaction(pool, async (client) => {
+    if (parent) {
+      await lockWorkspace(client, parent);
+      if (!(await client.query("SELECT 1 FROM workspaces WHERE id=$1", [parent])).rowCount) throw new ConsoleNotFound();
+    } else {
+      await client.query("INSERT INTO workspaces (id,monthly_budget_microusd) VALUES ($1,25000000)", [workspace]);
+    }
+    await client.query("INSERT INTO projects (id,workspace_id,monthly_budget_microusd,name) VALUES ($1,$2,10000000,$3)", [id, workspace, name]);
+    await audit(client, id, "project_created", id);
+  });
+  return id;
+}
+
+export async function renameProject(pool: Pool, projectId: string, name: string) {
+  await transaction(pool, async (client) => {
+    await lockProject(client, projectId);
+    await client.query("UPDATE projects SET name=$2 WHERE id=$1", [projectId, name]);
+    await audit(client, projectId, "project_renamed", projectId);
+  });
+}
+
+export type CompanyModelForm = {
+  modelId: string | null; providerKey: string | null; connectionId?: string; model: string; priceVersion: string;
+} & (
+  | ({ provider: ChatProviderId; alias?: string; contextLimit: number; outputLimit: number; routingTarget?: string } & Pricing)
+  | { provider: "seedream"; alias: string; unitRate: bigint }
+  | { provider: "elevenlabs"; alias: string; unitRate: bigint; voiceId: string; voiceAlias: string; maxTextLength: number; maxUnitsPerByte: number }
+);
+
+export async function saveCompanyModel(pool: Pool, projectId: string, key: Buffer | undefined, form: CompanyModelForm) {
+  if (form.providerKey && !key) throw new CompanyKeyUnavailable();
+  const { provider, modelId, model } = form;
+  const capability = providerCatalog[provider].capability;
+  const chat = "contextLimit" in form ? form : null;
+  if (!validModelRouting(provider, model, chat?.routingTarget) ||
+      (providerCatalog[provider].routingTarget && (!chat || chat.inputRate <= 0n || chat.outputRate <= 0n))) {
+    throw new RangeError("Invalid model routing");
+  }
+  await transaction(pool, async (client) => {
+    const project = await lockProject(client, projectId);
+    const { rows: models } = await client.query<{ id: string; connection_id: string; is_default: boolean; alias: string; qualified_only: boolean }>(`
+      SELECT id,connection_id,is_default,alias,qualified_only FROM project_models WHERE project_id=$1 AND provider=$2
+      ORDER BY is_default DESC,id
+    `, [projectId, provider]);
+    const existing = models.find(({ id }) => id === modelId);
+    if (modelId && !existing) throw new ConsoleNotFound();
+    const qualifiedOnly = existing?.qualified_only ?? (chat !== null && form.alias === undefined);
+    const alias = form.alias ?? existing?.alias ?? (chat && qualifiedTextModelId(chat.provider, model));
+    if (!alias) throw new RangeError("Missing model ID");
+    const hasUpstreamId = !qualifiedOnly && provider !== "openai-chatgpt";
+    const duplicate = await client.query(`
+      SELECT 1 FROM project_models WHERE project_id=$1 AND id IS DISTINCT FROM $2::uuid
+        AND (alias=$3 OR qualified_alias=$3 OR (provider<>'openai-chatgpt' AND NOT qualified_only AND provider_model=$3)
+          OR ($5 AND (alias=$4 OR qualified_alias=$4 OR (provider<>'openai-chatgpt' AND NOT qualified_only AND provider_model=$4))))
+    `, [projectId, modelId, alias, model, hasUpstreamId]);
+    if (duplicate.rowCount) throw new ModelConflict();
+
+    let connection = form.connectionId ?? existing?.connection_id ?? models[0]?.connection_id;
+    if (form.connectionId) {
+      await selectableConnection(client, project, provider, form.connectionId);
+      if (provider === "openai-chatgpt" && !(await client.query(
+        "SELECT 1 FROM connections WHERE id=$1 AND $2=ANY(oauth_models)", [form.connectionId, model],
+      )).rowCount) throw new RangeError("Model is not listed for this ChatGPT connection");
+    } else if (form.providerKey && key) {
+      // Legacy Fastify setup flow, not used by the Next.js model form.
+      connection = await insertCompanyConnection(client, {
+        workspaceId: project.workspace_id, projectId, provider, name: `${providerCatalog[provider].name} · Console`,
+        key, credential: form.providerKey,
+      });
+      await client.query("UPDATE project_models SET connection_id=$3 WHERE project_id=$1 AND provider=$2",
+        [projectId, provider, connection]);
+      for (const previous of new Set(models.map((entry) => entry.connection_id))) {
+        // Old queued jobs keep their pinned connection; do not resend with the replacement key.
+        await client.query(`
+          UPDATE connections SET disabled_at=clock_timestamp(),credential=NULL WHERE id=$1 AND payer='company'
+            AND disabled_at IS NULL AND NOT EXISTS (
+              SELECT 1 FROM project_company_connections WHERE connection_id=$1 AND project_id<>$2
+            )
+        `, [previous, projectId]);
+      }
+    }
+    if (!connection) throw new CompanyKeyRequired();
+
+    const voice = "voiceId" in form ? form : null;
+    const id = modelId ?? randomUUID();
+    const hasDefault = existing ? true : Boolean((await client.query(
+      "SELECT 1 FROM project_models WHERE project_id=$1 AND capability=$2 AND is_default", [projectId, capability],
+    )).rowCount);
+    await client.query(`
+      INSERT INTO project_models (id,workspace_id,project_id,connection_id,alias,provider_model,price_version,is_default,
+        capability,provider,input_rate,output_rate,cached_input_rate,context_limit,output_limit,unit_rate,
+        voice_id,voice_alias,max_text_length,max_units_per_byte,routing_target,qualified_only)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+      ON CONFLICT (id) DO UPDATE SET connection_id=excluded.connection_id,alias=excluded.alias,
+        provider_model=excluded.provider_model,price_version=excluded.price_version,
+        input_rate=excluded.input_rate,output_rate=excluded.output_rate,cached_input_rate=excluded.cached_input_rate,
+        context_limit=excluded.context_limit,output_limit=excluded.output_limit,unit_rate=excluded.unit_rate,
+        voice_id=excluded.voice_id,voice_alias=excluded.voice_alias,max_text_length=excluded.max_text_length,routing_target=excluded.routing_target,
+        max_units_per_byte=excluded.max_units_per_byte
+    `, [
+      id, project.workspace_id, projectId, connection, alias, model, form.priceVersion,
+      provider === "openai-chatgpt" ? false : existing?.is_default ?? !hasDefault, capability, provider,
+      chat?.inputRate, chat?.outputRate, chat?.cachedInputRate, chat?.contextLimit, chat?.outputLimit,
+      "unitRate" in form ? form.unitRate : null, voice?.voiceId, voice?.voiceAlias, voice?.maxTextLength, voice?.maxUnitsPerByte,
+      chat?.routingTarget ?? null, qualifiedOnly,
+    ]);
+    await audit(client, projectId, "company_model_saved", id);
+  });
+}
+
+export async function selectDefaultModel(pool: Pool, projectId: string, id: string) {
+  await transaction(pool, async (client) => {
+    await lockProject(client, projectId);
+    const { rows: [model] } = await client.query<{ capability: string; is_default: boolean; provider: string }>(
+      "SELECT capability,is_default,provider FROM project_models WHERE project_id=$1 AND id=$2", [projectId, id],
+    );
+    if (!model) throw new ConsoleNotFound();
+    if (model.provider === "openai-chatgpt") throw new RangeError("ChatGPT OAuth requires an explicit model");
+    if (model.is_default) return;
+    const { rows: [previous] } = await client.query<{ byok_connection_id: string | null }>(
+      "SELECT byok_connection_id FROM project_models WHERE project_id=$1 AND capability=$2 AND is_default", [projectId, model.capability],
+    );
+    if (previous?.byok_connection_id) throw new DefaultByokLocked();
+    await client.query("UPDATE project_models SET is_default=false WHERE project_id=$1 AND capability=$2 AND is_default",
+      [projectId, model.capability]);
+    await client.query("UPDATE project_models SET is_default=true WHERE project_id=$1 AND id=$2", [projectId, id]);
+    await audit(client, projectId, "default_model_changed", id);
+  });
+}
+
+export async function deleteCompanyModel(pool: Pool, projectId: string, id: string, expectedDefault: boolean) {
+  await transaction(pool, async (client) => {
+    await lockProject(client, projectId);
+    const { rows: [model] } = await client.query<{ is_default: boolean; byok_connection_id: string | null }>(
+      "SELECT is_default,byok_connection_id FROM project_models WHERE project_id=$1 AND id=$2", [projectId, id],
+    );
+    if (!model) throw new ConsoleNotFound();
+    if (model.byok_connection_id) throw new DefaultByokLocked();
+    if (model.is_default !== expectedDefault) throw new StaleConnection();
+    await client.query("DELETE FROM project_models WHERE project_id=$1 AND id=$2", [projectId, id]);
+    await audit(client, projectId, "company_model_deleted", id);
+  });
+}
+
+export async function activateByok(pool: Pool, writer: ByokWriter | undefined, params: {
+  projectId: string; provider: ProviderId; providerKey: string; requestLimit: number; unitLimit: number; expected: string | null;
+}) {
+  if (!writer) throw new VaultUnavailable();
+  const { projectId, provider, providerKey, requestLimit, unitLimit } = params;
+  if (!providerCatalog[provider].byok) throw new VaultUnavailable();
+  const { rows: [candidate] } = await pool.query<{ workspace_id: string }>(`
+    SELECT workspace_id FROM project_models WHERE project_id=$1 AND provider=$2 AND is_default
+  `, [projectId, provider]);
+  if (!candidate) throw new ConsoleNotFound();
+  const connectionId = randomUUID();
+  let ciphertext: string;
+  try {
+    ciphertext = await writer.seal(providerKey, { workspaceId: candidate.workspace_id, projectId, provider, connectionId });
+    if (!isWorkerCiphertext(ciphertext)) throw new Error();
+  } catch {
+    throw new VaultUnavailable();
+  }
+  await transaction(pool, async (client) => {
+    const project = await lockProject(client, projectId);
+    const { rows: [model] } = await client.query<{ id: string; context_limit: number | null; byok_connection_id: string | null }>(`
+      SELECT id,context_limit,byok_connection_id FROM project_models WHERE project_id=$1 AND provider=$2 AND is_default FOR UPDATE
+    `, [projectId, provider]);
+    if (!model || project.workspace_id !== candidate.workspace_id) throw new ConsoleNotFound();
+    if (model.byok_connection_id !== params.expected) throw new StaleConnection();
+    if (unitLimit < (model.context_limit ?? 0) + 1) throw new RangeError("usage limit below minimum");
+    await disablePrevious(client, projectId, provider);
+    await client.query(`
+      INSERT INTO connections (id,workspace_id,provider,payer,credential,owner_project_id,daily_request_limit,daily_unit_limit)
+      VALUES ($1,$2,$3,'byok',$4,$5,$6,$7)
+    `, [connectionId, project.workspace_id, provider, ciphertext, projectId, requestLimit, unitLimit]);
+    await client.query("UPDATE project_models SET byok_connection_id=$1 WHERE id=$2", [connectionId, model.id]);
+    await audit(client, projectId, model.byok_connection_id ? "byok_rotated" : "byok_connected", connectionId);
+  });
+}
+
+async function disablePrevious(client: PoolClient, projectId: string, provider: ProviderId) {
+  await client.query(`
+    UPDATE connections SET disabled_at=clock_timestamp(),credential=NULL
+    WHERE owner_project_id=$1 AND provider=$2 AND payer='byok' AND disabled_at IS NULL
+  `, [projectId, provider]);
+}
+
+export async function changeConnection(pool: Pool, projectId: string, provider: ProviderId, useCompany: boolean, expected: string | null) {
+  await transaction(pool, async (client) => {
+    await lockProject(client, projectId);
+    const { rows: [model] } = await client.query<{ id: string; byok_connection_id: string | null }>(`
+      SELECT id,byok_connection_id FROM project_models WHERE project_id=$1 AND provider=$2 AND is_default FOR UPDATE
+    `, [projectId, provider]);
+    if (!model) throw new ConsoleNotFound();
+    if (model.byok_connection_id !== expected) throw new StaleConnection();
+    if (!model.byok_connection_id) throw new ConsoleNotFound();
+    await disablePrevious(client, projectId, provider);
+    if (useCompany) await client.query("UPDATE project_models SET byok_connection_id=NULL WHERE id=$1", [model.id]);
+    await audit(client, projectId, useCompany ? "company_selected" : "byok_revoked", model.byok_connection_id);
+  });
+}
+
+export async function issueProjectKey(pool: Pool, projectId: string) {
+  const key = newProjectKey();
+  const keyId = randomUUID();
+  await transaction(pool, async (client) => {
+    await lockProject(client, projectId);
+    await client.query("INSERT INTO project_keys (id,project_id,key_hash) VALUES ($1,$2,$3)", [keyId, projectId, hashProjectKey(key)]);
+    await audit(client, projectId, "key_issued", keyId);
+  });
+  return key;
+}
+
+export async function revokeProjectKey(pool: Pool, projectId: string, keyId: string) {
+  await transaction(pool, async (client) => {
+    await lockProject(client, projectId);
+    const revoked = await client.query(`
+      UPDATE project_keys SET revoked_at=clock_timestamp() WHERE id=$1 AND project_id=$2 AND revoked_at IS NULL
+    `, [keyId, projectId]);
+    if (!revoked.rowCount) throw new ConsoleNotFound();
+    await audit(client, projectId, "key_revoked", keyId);
+  });
+}
+
+export async function updateBudget(pool: Pool, projectId: string, target: "workspace" | "project", amount: bigint) {
+  await transaction(pool, async (client) => {
+    const project = await lockProject(client, projectId);
+    if (target === "workspace") {
+      await client.query("UPDATE workspaces SET monthly_budget_microusd=$1 WHERE id=$2", [amount, project.workspace_id]);
+      await audit(client, projectId, "workspace_budget_changed", project.workspace_id);
+    } else {
+      await client.query("UPDATE projects SET monthly_budget_microusd=$1 WHERE id=$2", [amount, projectId]);
+      await audit(client, projectId, "project_budget_changed", projectId);
+    }
+  });
+}

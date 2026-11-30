@@ -1,0 +1,83 @@
+{
+  "name": "@connector/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./console-store": {
+      "types": "./dist/src/console/store.d.ts",
+      "import": "./dist/src/console/store.js"
+    },
+    "./console-environment": {
+      "types": "./dist/src/console/environment.d.ts",
+      "import": "./dist/src/console/environment.js"
+    },
+    "./console-crypto": {
+      "types": "./dist/src/secrets.d.ts",
+      "import": "./dist/src/secrets.js"
+    },
+    "./console-vault": {
+      "types": "./dist/src/byok.d.ts",
+      "import": "./dist/src/byok.js"
+    },
+    "./provider-catalog": {
+      "types": "./dist/src/providers/catalog.d.ts",
+      "import": "./dist/src/providers/catalog.js"
+    },
+    "./chatgpt-auth": {
+      "types": "./dist/src/providers/chatgpt-auth.d.ts",
+      "import": "./dist/src/providers/chatgpt-auth.js"
+    },
+    "./verify-api-key": {
+      "types": "./dist/src/providers/verify-api-key.d.ts",
+      "import": "./dist/src/providers/verify-api-key.js"
+    },
+    "./chatgpt-connections": {
+      "types": "./dist/src/chatgpt-connections.d.ts",
+      "import": "./dist/src/chatgpt-connections.js"
+    },
+    "./money": {
+      "types": "./dist/src/money.d.ts",
+      "import": "./dist/src/money.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/server.ts",
+    "start": "node --env-file-if-exists=../../.env dist/src/server.js",
+    "worker:dev": "tsx watch --env-file-if-exists=../../.env src/worker.ts",
+    "worker:start": "node --env-file-if-exists=../../.env dist/src/worker.js",
+    "build": "tsc -p tsconfig.json",
+    "db:migrate": "tsx --env-file-if-exists=../../.env src/cli.ts migrate",
+    "db:provision": "tsx --env-file-if-exists=../../.env src/cli.ts provision",
+    "db:configure-media": "tsx --env-file-if-exists=../../.env src/cli.ts configure-media",
+    "storage:init": "tsx --env-file-if-exists=../../.env src/cli.ts create-bucket",
+    "verify:live": "tsx src/verify-live.ts",
+    "providers:parity": "tsx src/provider-parity.ts",
+    "chatgpt:connect": "tsx --env-file-if-exists=../../.env src/cli.ts chatgpt-connect",
+    "chatgpt:disconnect": "tsx --env-file-if-exists=../../.env src/cli.ts chatgpt-disconnect",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.13.0",
+    "@aws-sdk/client-s3": "^3.1175.0",
+    "@aws-sdk/s3-request-presigner": "^3.1175.0",
+    "@fastify/swagger": "^9.5.1",
+    "fastify": "^5.6.1",
+    "google-auth-library": "^11.3.4",
+    "jose": "^6.2.18",
+    "openai": "^6.9.1",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@ai-sdk/openai": "4.0.113",
+    "@connector/byok-vault": "workspace:*",
+    "@types/node": "^22.18.0",
+    "@types/pg": "^8.15.5",
+    "ai": "7.0.181",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}

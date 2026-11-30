@@ -1,0 +1,29 @@
+{
+  "name": "openconnector",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.4.2",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "setup:local": "node ops/local-config.mjs",
+    "dev": "turbo run dev worker:dev console:dev",
+    "dev:all": "pnpm dev",
+    "dev:api": "turbo run dev --filter @connector/api",
+    "dev:media": "turbo run dev worker:dev",
+    "dev:console": "turbo run console:dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "test:browser": "turbo run test:browser --filter @connector/console",
+    "verify:live": "pnpm --filter @connector/api verify:live",
+    "providers:parity": "pnpm --filter @connector/api providers:parity",
+    "chatgpt:connect": "pnpm --filter @connector/api chatgpt:connect",
+    "chatgpt:disconnect": "pnpm --filter @connector/api chatgpt:disconnect",
+    "db:migrate": "pnpm --filter @connector/api db:migrate",
+    "db:provision": "pnpm --filter @connector/api db:provision",
+    "db:configure-media": "pnpm --filter @connector/api db:configure-media",
+    "storage:init": "pnpm --filter @connector/api storage:init"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.8"
+  }
+}

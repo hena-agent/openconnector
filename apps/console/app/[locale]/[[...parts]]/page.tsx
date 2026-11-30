@@ -1,0 +1,67 @@
+import { listCompanyConnections, listProjects, projectDetails, ConsoleNotFound } from "@connector/api/console-store";
+import { notFound, redirect } from "next/navigation";
+import { authenticated, canStoreCompany, configuredApiBase, db, environment, requireSession, validId, vault } from "../../../lib/server";
+import { isLocale, url } from "../../../lib/locale";
+import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash } from "../../../components/console";
+import type { Section } from "../../../lib/locale";
+import { readUsageFilter } from "../../../lib/usage";
+import { chatgptInventory } from "@connector/api/chatgpt-connections";
+
+type Query = Record<string, string | string[] | undefined>;
+const one = (x: string | string[] | undefined) => typeof x === "string" ? x : undefined;
+
+export default async function Page({ params, searchParams }: {
+  params: Promise<{ locale: string; parts?: string[] }>;
+  searchParams: Promise<Query>;
+}) {
+  const { locale, parts = [] } = await params;
+  if (!isLocale(locale)) notFound();
+  const query = await searchParams;
+  const [group, id, view] = parts;
+  if (group === "login" && parts.length === 1) {
+    if (await authenticated()) redirect(`/${locale}`);
+    return <Login locale={locale} error={one(query.error)} />;
+  }
+  await requireSession(locale);
+  const projects = await listProjects(db()).catch(() => null);
+  if (!group) {
+    if (!projects) redirect(url(locale, "settings"));
+    const first = projects[0]?.id;
+    redirect(url(locale, first ? "overview" : "projects", first));
+  }
+  const company = canStoreCompany();
+  const byok = Boolean(vault());
+  const flash = <Flash locale={locale} error={one(query.error)} notice={one(query.notice)} />;
+  if (group === "settings" && parts.length === 1) {
+    const selected = projects?.find((project) => project.id === query.project)?.id;
+    const readiness = await environment().catch(() => undefined);
+    return <Shell locale={locale} active="settings" project={selected} projects={projects ?? []}>
+      {flash}<Environment locale={locale} env={readiness} company={company} byok={byok} />
+    </Shell>;
+  }
+  if (!projects) redirect(url(locale, "settings"));
+  if (group === "projects" && parts.length === 1) {
+    return <Shell locale={locale} active="projects" projects={projects}>{flash}<Projects locale={locale} projects={projects} /></Shell>;
+  }
+  if (group !== "projects" || !id || !validId(id) || parts.length > 3 ||
+      (view && view !== "providers" && view !== "keys" && view !== "usage")) notFound();
+  const section: Section = view as Section ?? "overview";
+  const filters = section === "usage" ? readUsageFilter(query) : {};
+  let details: Awaited<ReturnType<typeof projectDetails>>;
+  try { details = await projectDetails(db(), id, filters); }
+  catch (error) { if (error instanceof ConsoleNotFound) notFound(); throw error; }
+  const connections = section === "providers" ? await listCompanyConnections(db(), id) : [];
+  const chatgpt = section === "providers" && (query.provider === "openai-chatgpt" ||
+    query.provider === "openai" && query.auth === "chatgpt" ||
+    typeof query.model === "string" && details.routes.some((route) => route.id === query.model && route.provider === "openai-chatgpt"));
+  const planModels = chatgpt ? await chatgptInventory(db(), id).catch(() => []) : [];
+  return <Shell locale={locale} active={section} project={id} projects={projects}>
+    {flash}
+    {section === "overview" && <Overview locale={locale} data={details} />}
+    {section === "providers" && <Routing locale={locale} data={details} connections={connections} company={company} byok={byok}
+      type={one(query.type)} selected={one(query.provider)} model={one(query.model)} chatgpt={chatgpt}
+      connection={one(query.connection)} planModels={planModels} />}
+    {section === "keys" && <Keys locale={locale} data={details} apiBase={configuredApiBase()} byok={byok} />}
+    {section === "usage" && <Usage locale={locale} data={details} filters={filters} />}
+  </Shell>;
+}

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+    },
+    "test": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": ["TEST_DATABASE_URL", "TEST_S3_ENDPOINT", "TEST_PI_CLI", "TEST_OPENCODE_CLI", "TEST_OPENCODE_LEGACY", "TEST_TEMP_ROOT", "TEST_UV"]
+    },
+    "test:browser": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "passThroughEnv": ["TEST_DATABASE_URL", "PLAYWRIGHT_BROWSERS_PATH"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["DATABASE_URL", "CONNECTOR_ENCRYPTION_KEY", "HOST", "PORT", "S3_*", "AWS_*", "BYOK_VAULT_URL", "BYOK_VAULT_UNWRAP_TOKEN", "CONNECTOR_ANTHROPIC_WORKLOADS"]
+    },
+    "worker:dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["DATABASE_URL", "CONNECTOR_ENCRYPTION_KEY", "S3_*", "AWS_*", "BYOK_VAULT_URL", "BYOK_VAULT_UNWRAP_TOKEN"]
+    },
+    "console:dev": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["ADMIN_DATABASE_URL", "DATABASE_URL", "CONNECTOR_ADMIN_TOKEN", "ADMIN_PORT", "ADMIN_GATEWAY_PORT", "CONNECTOR_ADMIN_COMPANY_KEY", "BYOK_VAULT_URL", "BYOK_VAULT_WRAP_TOKEN"]
+    }
+  }
+}
