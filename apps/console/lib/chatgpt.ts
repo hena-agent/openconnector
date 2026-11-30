@@ -3,18 +3,19 @@ import { authorization, clientIdPattern, exchangeChatgptCode } from "@connector/
 import { chatgptHost, chatgptRegistration, saveChatgptConnection } from "@connector/api/chatgpt-connections";
 import { companyKey, db, sessionIsActive } from "./server";
 import type { Locale } from "./locale";
+import { localAdminOrigin, localCallbackHost, localOAuthPreview } from "./origin";
 
 type Attempt = { project: string; locale: Locale; adminSession: string; hostId: string; callback: string;
   verifier: string; nonce: string; expiresAt: number;
   previous?: Awaited<ReturnType<typeof chatgptRegistration>> & { id: string } };
 const globalState = globalThis as typeof globalThis & { connectorChatgptAttempts?: Map<string, Attempt> };
 const attempts = globalState.connectorChatgptAttempts ??= new Map();
-export const consoleHost = () => `connector.localhost:${process.env.ADMIN_PORT || "3040"}`;
-export const callbackHost = () => `127.0.0.1:${process.env.ADMIN_PORT || "3040"}`;
+export const consoleHost = () => new URL(localAdminOrigin()).host;
+export const callbackHost = localCallbackHost;
 
 export async function startChatgpt(project: string, locale: Locale, adminSession: string, connection?: string) {
   const key = companyKey();
-  if (!key || !sessionIsActive(adminSession) ||
+  if (!localOAuthPreview() || !key || !sessionIsActive(adminSession) ||
       !(await db().query("SELECT 1 FROM projects WHERE id=$1", [project])).rowCount) throw new Error("ChatGPT connection unavailable");
   const hostId = await chatgptHost(db());
   const previous = connection ? { ...await chatgptRegistration(db(), key, project, connection), id: connection } : undefined;

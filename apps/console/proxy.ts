@@ -1,17 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { adminOrigin, localCallbackHost, localOAuthPreview } from "./lib/origin";
 
 export function proxy(request: NextRequest) {
-  const host = `connector.localhost:${process.env.ADMIN_PORT || "3040"}`;
+  const origin = adminOrigin();
   const path = request.nextUrl.pathname;
-  if (request.method === "GET" && path === "/auth/callback" &&
-      request.headers.get("host") === `127.0.0.1:${process.env.ADMIN_PORT || "3040"}`) return NextResponse.next();
-  if (request.headers.get("host") !== host ||
-      (request.method === "POST" && request.headers.get("origin") !== `http://${host}`)) {
+  if (request.method === "GET" && path === "/auth/callback" && localOAuthPreview() &&
+      request.headers.get("host") === localCallbackHost()) return NextResponse.next();
+  if (request.headers.get("host") !== origin.host ||
+      (request.method === "POST" && request.headers.get("origin") !== origin.origin)) {
     return new NextResponse(null, { status: 403, headers: { "cache-control": "no-store" } });
   }
   if (!/^\/(?:ko|en)(?:\/|$)/.test(path)) {
     const locale = /^en\b/i.test(request.headers.get("accept-language") ?? "") ? "en" : "ko";
-    const url = new URL(`http://${host}`);
+    const url = new URL(origin);
     url.pathname = `/${locale}${path === "/" ? "" : path}`;
     url.search = request.nextUrl.search;
     return NextResponse.redirect(url);

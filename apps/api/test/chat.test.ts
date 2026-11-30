@@ -8,6 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
+import { createOpenAI } from "@ai-sdk/openai";
+import { generateText, jsonSchema, Output } from "ai";
 import OpenAI from "openai";
 import pg from "pg";
 import { createApp } from "../src/app.js";
@@ -26,6 +28,8 @@ import { chatgptAccess, chatgptHost, chatgptRegistration, disconnectChatgpt, sav
 import { activateByok, ConsoleNotFound, deleteCompanyModel, ModelConflict, projectDetails, saveCompanyConnection, saveCompanyModel, selectDefaultModel, StaleConnection, VaultUnavailable } from "../src/console/store.js";
 import { findRoute } from "../src/store.js";
 import type { ProviderRegistry } from "../src/providers/contracts.js";
+import type { ResponsesRequest } from "../src/providers/openai-schemas.js";
+import { purgeExpiredResponses } from "../src/stored-responses.js";
 
 const database = process.env.TEST_DATABASE_URL;
 const call = { messages: [{ role: "user", content: "private test prompt" }], max_completion_tokens: 10 };
@@ -860,7 +864,7 @@ for (const provider of ["anthropic", "gemini"] as const) {
     const output = "fixture result";
     const nativeId = "fixture_tool_id";
     const args = { path: "example" };
-    let replayed = 0, calls = 0;
+    let replayed = 0, calls = 0, textReplays = 0;
     const native: typeof fetch = async (url, init) => {
       calls++;
       const req = new Request(url, init);
@@ -871,6 +875,10 @@ for (const provider of ["anthropic", "gemini"] as const) {
         assert.equal(req.headers.get("authorization"), `Bearer ${providerKey}`);
         assert.equal(body.max_tokens, 20);
         const tail = body.messages.at(-1);
+        if (tail?.content === "Read it again") {
+          assert.deepEqual(body.messages.at(-2), { role: "assistant", content: [{ type: "text", text: output }] });
+          textReplays++;
+        }
         const replay = typeof tail?.content === "object" && tail.content[0]?.type === "tool_result";
         if (replay) {
           assert.deepEqual(tail.content, [{ type: "tool_result", tool_use_id: nativeId, content: output }]);
@@ -900,6 +908,10 @@ for (const provider of ["anthropic", "gemini"] as const) {
       assert.equal(req.headers.get("x-goog-api-key"), providerKey);
       assert.equal(body.generationConfig.maxOutputTokens, 20);
       const contents = body.contents;
+      if (contents.at(-1)?.parts[0]?.text === "Read it again") {
+        assert.deepEqual(contents.at(-2), { role: "model", parts: [{ text: output }] });
+        textReplays++;
+      }
       const response = contents.at(-1)?.parts[0]?.functionResponse;
       if (response) {
         assert.deepEqual(response, { name: "read_fixture", id: nativeId, response: { output } });
@@ -935,8 +947,13 @@ for (const provider of ["anthropic", "gemini"] as const) {
     });
     const traffic: string[] = [];
     const validation: string[] = [];
+    let itemReferences = 0;
     f.app.addHook("onResponse", async (req, reply) => {
       traffic.push(`${req.url}:${reply.statusCode}`);
+      if (req.url === "/v1/responses") {
+        const input = (req.body as ResponsesRequest | undefined)?.input;
+        if (Array.isArray(input) && input.some((item) => item.type === "item_reference")) itemReferences++;
+      }
     });
     f.app.addHook("onError", async (_req, _reply, error) => {
       if (error.validation) validation.push(...error.validation.map((issue) =>
@@ -1023,9 +1040,18 @@ for (const provider of ["anthropic", "gemini"] as const) {
         } catch (error) {
           throw new Error(`${label} failed; gateway validation: ${validation.join(", ") || "none"}`, { cause: error });
         }
-        assert.equal(calls - before, 4);
+        const vercel = label === "Vercel AI SDK";
+        assert.equal(calls - before, vercel ? 6 : 4);
         assert.equal(replayed - previousReplays, 2);
-        assert.deepEqual(traffic.slice(start), ["/v1/chat/completions:200", "/v1/chat/completions:200", "/v1/responses:200", "/v1/responses:200"]);
+        if (vercel) {
+          assert.equal(textReplays, 1);
+          assert.equal(itemReferences, 1);
+        }
+        assert.deepEqual(traffic.slice(start), [
+          ...(vercel ? ["/v1/models:200"] : []),
+          "/v1/chat/completions:200", "/v1/chat/completions:200", "/v1/responses:200", "/v1/responses:200",
+          ...(vercel ? ["/v1/responses:200", "/v1/responses:200"] : []),
+        ]);
         await checkLedger(calls);
       });
     }
@@ -1391,6 +1417,101 @@ test("Responses uses native tool items and named SSE events, with stateless repl
   assert.equal(usage.length, 2);
   assert.ok(usage.every((row: { usage: { reasoning_output_tokens: number }; calculated_microusd: string }) =>
     row.usage.reasoning_output_tokens === 2 && row.calculated_microusd === "28"));
+});
+
+test("AI SDK structured output and project-scoped Responses storage work with native OpenAI", options, async (t) => {
+  const calls: { path: string; body: Record<string, any> }[] = [];
+  const answer = '{"value":"fixture"}';
+  const f = await fixture(t, async (url, request) => {
+    const path = new URL(String(url)).pathname;
+    const body = JSON.parse(String(request?.body));
+    calls.push({ path, body });
+    assert.equal(body.store, false);
+    if (path === "/v1/chat/completions") {
+      return Response.json({ ...completion, choices: [{ ...completion.choices[0], message: { role: "assistant", content: answer } }] });
+    }
+    assert.equal(path, "/v1/responses");
+    assert.equal(body.previous_response_id, undefined);
+    return Response.json({
+      id: "resp_upstream", object: "response", model: providerModel, created_at: 1, status: "completed",
+      output: [
+        { type: "message", id: `msg_${calls.length}`, role: "assistant", status: "completed",
+          content: [{ type: "output_text", text: answer, annotations: [] }] },
+        ...(body.instructions ? [{ type: "reasoning", id: "rs_fixture", summary: [], encrypted_content: "encrypted-reasoning-fixture" }] : []),
+      ],
+      usage: { input_tokens: 20, output_tokens: 5, total_tokens: 25 },
+    });
+  });
+  const other = await f.makeProject(f.project.workspaceId, "chat/other");
+  const baseURL = `${await f.app.listen({ host: "127.0.0.1", port: 0 })}/v1`;
+  const provider = createOpenAI({ baseURL, apiKey: f.project.projectKey });
+  const sdk = new OpenAI({ baseURL, apiKey: f.project.projectKey, maxRetries: 0 });
+  const model = "chat/primary";
+  const output = Output.object({ schema: jsonSchema<{ value: string }>({
+    type: "object", properties: { value: { type: "string" } }, required: ["value"], additionalProperties: false,
+  }) });
+  const instructions = "separate first-response instructions";
+  const prompt = "private prompt for response storage";
+  for (const languageModel of [provider.chat(model), provider.responses(model)]) {
+    const generated = await generateText({ model: languageModel, prompt, output, maxOutputTokens: 32, maxRetries: 0 });
+    assert.deepEqual(generated.output, { value: "fixture" });
+    assert.equal(generated.usage.outputTokens, 5);
+  }
+  assert.equal(calls[0].body.response_format.json_schema.strict, true);
+  assert.equal(calls[1].body.text.format.strict, true);
+
+  const first = await sdk.responses.create({ model, input: prompt, instructions, store: true, max_output_tokens: 32 });
+  assert.deepEqual(calls.at(-1)?.body.include, ["reasoning.encrypted_content"]);
+  assert.equal((await sdk.responses.retrieve(first.id)).id, first.id);
+  const item = first.output[0];
+  assert.ok(item.type === "message");
+  const post = (payload: object, key?: string) =>
+    f.endpoint("POST", "/v1/responses", key, { model, max_output_tokens: 32, ...payload });
+  assert.equal((await f.endpoint("GET", `/v1/responses/${first.id}`, other.projectKey)).statusCode, 404);
+  assert.equal((await f.app.inject({
+    method: "DELETE", url: `/v1/responses/${first.id}`, headers: { authorization: `Bearer ${other.projectKey}` },
+  })).statusCode, 404);
+  const denied = await post({ model: "chat/other", input: "next", previous_response_id: first.id }, other.projectKey);
+  assert.equal(denied.json().error.code, "response_not_found");
+  const itemReference = { type: "item_reference", id: item.id } as const;
+  assert.equal((await post({ model: "chat/other", input: [itemReference] }, other.projectKey)).json().error.code, "item_not_found");
+  assert.equal(calls.length, 3);
+
+  const next = await generateText({
+    model: provider.responses(model), prompt: "next", maxOutputTokens: 32, maxRetries: 0,
+    providerOptions: { openai: { previousResponseId: first.id, store: false } },
+  });
+  assert.equal(next.text, answer);
+  assert.equal(calls.at(-1)?.body.instructions, undefined);
+  assert.deepEqual(calls.at(-1)?.body.input.slice(0, -1), [
+    { type: "message", role: "user", content: prompt }, ...first.output,
+  ]);
+  assert.equal(calls.at(-1)?.body.input.at(-1).role, "user");
+  await assert.rejects(sdk.responses.retrieve(next.response.id), { status: 404 });
+  assert.equal((await post({ store: false, input: [itemReference, { role: "user", content: "followup" }] })).statusCode, 200);
+  assert.deepEqual(calls.at(-1)?.body.input[0], item);
+  await assert.rejects(generateText({
+    model: provider.responses(model), prompt, maxOutputTokens: 32, maxRetries: 0,
+    providerOptions: { openai: { previousResponseId: "resp_missing" } },
+  }), { statusCode: 400 });
+
+  const { rows: [storage] } = await f.pool.query("SELECT input_ciphertext,response_ciphertext FROM stored_responses WHERE id=$1", [first.id]);
+  assert.doesNotMatch(JSON.stringify(storage), /private prompt|separate first-response|fixture/);
+  await sdk.responses.delete(first.id);
+  await assert.rejects(sdk.responses.retrieve(first.id), { status: 404 });
+  assert.equal((await post({ input: [itemReference] })).json().error.code, "item_not_found");
+  assert.equal(calls.length, 5);
+
+  await f.pool.query("UPDATE stored_responses SET expires_at=now()");
+  const expired = await f.pool.query("SELECT id FROM stored_responses");
+  assert.equal(expired.rowCount, 1);
+  await assert.rejects(sdk.responses.retrieve(expired.rows[0].id), { status: 404 });
+  await purgeExpiredResponses(f.pool);
+  assert.equal((await f.pool.query("SELECT 1 FROM stored_response_items")).rowCount, 0);
+
+  const spec = (await f.app.inject("/openapi.json")).json();
+  assert.ok(spec.paths["/v1/responses/{id}"].get && spec.paths["/v1/responses/{id}"].delete);
+  assert.ok(spec.paths["/v1/responses"].post.requestBody.content["application/json"].schema.properties.previous_response_id);
 });
 
 test("unknown upstream cost keeps the reservation and upstream details stay private", options, async (t) => {
