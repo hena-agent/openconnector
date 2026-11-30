@@ -38,6 +38,7 @@ OpenAI API 키와 별도로 **[ChatGPT OAuth 로컬 프리뷰](docs/openai-chatg
 
 텍스트 모델의 대표 호출 ID는 `openai/gpt-6.2-sol`, `google/gemini-2.5-flash-lite`처럼 `공급자/모델`입니다. 기존 설정에도 충돌하지 않는 경우 대표 ID가 추가됩니다. 기존 호출 ID는 계속 같은 연결을 사용합니다. OpenAI API 키와 ChatGPT OAuth는 같은 `openai/` 이름을 사용하며, 하나의 ID는 한 연결에만 속합니다.
 
+로컬 추론 서비스는 아직 지원하지 않습니다. [로컬 모델 연동 후보와 검증 기준](docs/local-model-integrations.md)을 참고하세요.
 
 ### OpenAI 연결 만들기
 

@@ -43,3 +43,4 @@ TEST_DATABASE_URL=postgres://connector:connector@127.0.0.1:55432/connector pnpm 
 - [x] **OpenCode Go·OpenCode Console·Mistral 연동:** 두 텍스트 경로와 OpenCode 구독 한도·잔액 차감 분리를 모의 검증했다. Go는 코딩 대화별 세션 헤더를 요구한다.
 - [ ] **기본 LLM 공급자 확대:** OpenCode V2의 기본 카탈로그에서 서버 API로 연동 가능한 공급자를 대상으로 한다. Vertex 등 클라우드 인증과 신규 어댑터의 실제 계정 검증이 남아 있다. 커스텀 플러그인과 비공식 개인 구독 로그인은 제외한다.
 - [ ] **두 규격 확장 검증:** 호환 엔드포인트 하나를 설정만으로, 다른 규격 하나를 어댑터 추가만으로 연동한다. 상세 기준은 [공급자 확장 구조](provider-architecture.md)를 참고한다.
+- [ ] **로컬 모델 연결:** [런타임 후보와 검증 기준](local-model-integrations.md)을 바탕으로 텍스트와 ComfyUI 이미지부터 검증한다.
