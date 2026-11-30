@@ -1,9 +1,11 @@
 import type OpenAI from "openai";
 
 export type ChatParameters = Omit<OpenAI.Chat.ChatCompletionCreateParamsNonStreaming, "stream"> & { stream?: boolean };
-export type ResponsesParameters = Omit<OpenAI.Responses.ResponseCreateParamsNonStreaming, "stream" | "model"> & { stream?: boolean; model: string };
+export type ResponsesParameters = Omit<OpenAI.Responses.ResponseCreateParamsNonStreaming, "stream" | "model" | "previous_response_id"> & { stream?: boolean; model: string };
 export type ChatRequest = Omit<ChatParameters, "model"> & { model?: string };
-export type ResponsesRequest = Omit<ResponsesParameters, "model"> & { model?: string };
+export type ResponsesRequest = Omit<ResponsesParameters, "model"> & { model?: string; previous_response_id?: string | null };
+export const maxTextBodyBytes = 2 * 1024 * 1024;
+export const maxResponseItems = 256;
 
 const object = { type: "object", additionalProperties: true };
 const string = { type: "string" };
@@ -14,7 +16,8 @@ const nullableString = { type: ["string", "null"] };
 const nullableBoolean = { type: ["boolean", "null"] };
 const model = { ...string, minLength: 1, maxLength: 264, description: "Use the project's model ID (for example, openai/gpt-6.2-sol). Omit to use the project default." };
 const name = { ...string, pattern: "^[A-Za-z0-9_-]{1,64}$" };
-const id = { ...string, minLength: 1, maxLength: 512 };
+const id = { ...string, minLength: 1, maxLength: 512, pattern: "^[^\\u0000]+$" };
+export const responseIdParams = { type: "object", properties: { id }, required: ["id"], additionalProperties: false };
 // Some native providers attach opaque continuation data to a tool call.
 export const maxToolCallIdLength = 32 * 1024;
 const toolCallId = { ...id, maxLength: maxToolCallIdLength };
@@ -94,6 +97,7 @@ const responseItems = array({ oneOf: [
   }, ["role", "content"]),
   fixed({
     type: { const: "message" }, role: { const: "assistant" }, id, status,
+    phase: { enum: ["commentary", "final_answer", null] },
     content: { anyOf: [string, array({ oneOf: [
       inputText,
       fixed({ type: { const: "output_text" }, text: string, annotations: { ...array(object, 0) }, logprobs: array(object, 0) },
@@ -111,7 +115,8 @@ const responseItems = array({ oneOf: [
     type: { const: "reasoning" }, id, status, encrypted_content: string, summary: array(summaryText),
     content: array(fixed({ type: { const: "reasoning_text" }, text: string }, ["type", "text"])),
   }, ["type", "id", "summary", "encrypted_content"]),
-] }, 256);
+  fixed({ type: { const: "item_reference" }, id }, ["type", "id"]),
+] }, maxResponseItems);
 
 export const responsesBody = fixed({
   model,
@@ -137,5 +142,8 @@ export const responsesBody = fixed({
   temperature: { ...number, minimum: 0, maximum: 2 },
   top_p: { ...number, minimum: 0, maximum: 1 },
   truncation: { enum: ["auto", "disabled"] },
-  metadata, store, service_tier: serviceTier,
+  previous_response_id: { ...id, type: ["string", "null"] },
+  metadata,
+  store: { ...nullableBoolean, description: "Defaults to true; store the response and replay context in OpenConnector for 30 days. Use false to opt out." },
+  service_tier: serviceTier,
 }, ["input"]);

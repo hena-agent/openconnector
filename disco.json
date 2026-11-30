@@ -1,0 +1,15 @@
+{
+  "version": "1.0",
+  "services": {
+    "web": {
+      "port": 3000,
+      "health": {
+        "command": "node ops/disco/health.mjs"
+      }
+    },
+    "hook:deploy:start:before": {
+      "type": "command",
+      "command": "sh ops/disco/service.sh migrate"
+    }
+  }
+}

@@ -144,6 +144,25 @@ test("queues Seedream and ElevenLabs requests once, records usage, and exposes o
   assert.ok(spec.paths["/v1/jobs/{id}"].get.responses["200"]);
   assert.ok(spec.paths["/v1/audio/speech"].post.responses["200"].content["audio/mpeg"]);
 
+  const llm = await createApp({ pool, encryptionKey, llmOnly: true });
+  try {
+    const headers = { authorization: `Bearer ${project.projectKey}` };
+    const models = (await llm.inject({ url: "/v1/models", headers })).json().data;
+    assert.ok(models.some((model: { id: string }) => model.id === "chat/primary"));
+    assert.ok(models.every((model: { capability: string }) => model.capability === "chat"));
+    const llmSpec = (await llm.inject("/openapi.json")).json();
+    assert.ok(llmSpec.paths["/v1/chat/completions"].post);
+    assert.ok(llmSpec.paths["/v1/responses"].post);
+    assert.ok(llmSpec.paths["/v1/usage"].get);
+    for (const url of [imagePath, speechPath, "/v1/images/generations", "/v1/audio/speech"]) {
+      assert.equal((await llm.inject({ method: "POST", url, headers })).statusCode, 404);
+      assert.equal(llmSpec.paths[url], undefined);
+    }
+    assert.equal((await llm.inject({ url: location, headers })).statusCode, 404);
+  } finally {
+    await llm.close();
+  }
+
   const sdk = new OpenAI({
     apiKey: project.projectKey, baseURL: `${await app.listen({ host: "127.0.0.1", port: 0 })}/v1`, maxRetries: 0,
   });

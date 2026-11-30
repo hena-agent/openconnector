@@ -34,9 +34,9 @@ export const canStoreCompany = () => Boolean(process.env.CONNECTOR_ADMIN_COMPANY
 export const companyKey = () => canStoreCompany() ? encryptionKey(process.env.CONNECTOR_ADMIN_COMPANY_KEY) : undefined;
 export const vault = () => workerVaultWriter(process.env);
 const gatewayPort = () => Number(process.env.ADMIN_GATEWAY_PORT || "3000");
-export const environment = () => makeEnvironmentCheck(db(), gatewayPort())();
+export const environment = () => makeEnvironmentCheck(db(), process.env.ADMIN_GATEWAY_ORIGIN || gatewayPort())();
 export function configuredApiBase() {
-  try { return gatewayApiBase(gatewayPort()); } catch { return undefined; }
+  try { return gatewayApiBase(gatewayPort(), process.env.ADMIN_GATEWAY_ORIGIN); } catch { return undefined; }
 }
 
 async function sessionId() {

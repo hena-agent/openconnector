@@ -18,7 +18,7 @@
     "dev": {
       "cache": false,
       "persistent": true,
-      "passThroughEnv": ["DATABASE_URL", "CONNECTOR_ENCRYPTION_KEY", "HOST", "PORT", "S3_*", "AWS_*", "BYOK_VAULT_URL", "BYOK_VAULT_UNWRAP_TOKEN", "CONNECTOR_ANTHROPIC_WORKLOADS"]
+      "passThroughEnv": ["DATABASE_URL", "CONNECTOR_ENCRYPTION_KEY", "CONNECTOR_LLM_ONLY", "HOST", "PORT", "S3_*", "AWS_*", "BYOK_VAULT_URL", "BYOK_VAULT_UNWRAP_TOKEN", "CONNECTOR_ANTHROPIC_WORKLOADS"]
     },
     "worker:dev": {
       "cache": false,

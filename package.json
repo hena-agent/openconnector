@@ -9,6 +9,7 @@
     "dev": "turbo run dev worker:dev console:dev",
     "dev:all": "pnpm dev",
     "dev:api": "turbo run dev --filter @connector/api",
+    "dev:llm": "CONNECTOR_LLM_ONLY=1 pnpm dev:api",
     "dev:media": "turbo run dev worker:dev",
     "dev:console": "turbo run console:dev",
     "build": "turbo run build",

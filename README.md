@@ -56,10 +56,12 @@ openssl rand -hex 32
 ```sh
 pnpm db:migrate
 pnpm db:provision
-pnpm dev:api
+pnpm dev:llm
 ```
 
 `db:provision`은 새 프로젝트와 회사 OpenAI 연결을 만들고 `projectKey`를 한 번만 출력합니다. 기존 워크스페이스에 프로젝트를 추가할 때는 `WORKSPACE_ID`를 설정합니다. 프로비저닝이 끝나면 `.env`에서 `OPENAI_API_KEY`를 제거할 수 있습니다. `CONNECTOR_ENCRYPTION_KEY`는 저장된 공급자 키를 복호화하는 데 필요하므로 안전하게 보관합니다.
+
+`pnpm dev:llm`은 텍스트 API만 띄웁니다. 이미지·음성·작업 경로는 등록되지 않고, `/v1/models`에도 텍스트 모델만 표시됩니다. 스토리지, 미디어 워커, 콘솔은 필요하지 않습니다. 빌드된 API에서도 `CONNECTOR_LLM_ONLY=1`로 같은 모드를 켤 수 있습니다.
 
 ### 이미지와 음성 활성화
 
