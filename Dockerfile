@@ -16,9 +16,7 @@ FROM workspace AS runtime
 RUN pnpm install --prod --frozen-lockfile --filter @connector/console...
 COPY --from=build /app/apps/api/dist/src apps/api/dist/src
 COPY --from=build /app/apps/api/migrations apps/api/dist/migrations
-COPY --from=build /app/ops/postgres-*.sql ops/
 COPY --from=build /app/ops/disco/service.sh /app/ops/disco/health.mjs ops/disco/
-COPY --from=build /app/apps/api/deploy-migrate.mjs apps/api/
 COPY --from=build --chown=node:node /app/apps/console/.next apps/console/.next
 COPY --from=build /app/apps/console/next.config.ts /app/apps/console/launch.mjs apps/console/
 ENV NODE_ENV=production
