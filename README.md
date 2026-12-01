@@ -1,5 +1,7 @@
 # OpenConnector
 
+OpenConnector는 Disco에서 `main` 브랜치를 기준으로 배포합니다.
+
 새 앱에서 게이트웨이 주소와 프로젝트 키를 설정해 텍스트, 이미지(Seedream), 음성(ElevenLabs)을 생성하는 내부용 게이트웨이입니다. 텍스트 공급자는 OpenAI, OpenRouter, Anthropic, Gemini, OpenCode Go, OpenCode Console, Mistral, DeepSeek, Groq, Google Vertex AI, Cerebras입니다. 운영 콘솔에서 공급자 연결, 앱 키·사용량·예산과 선택적인 BYOK를 관리합니다. 영상은 아직 구현되지 않았습니다.
 
 ## 로컬 실행
