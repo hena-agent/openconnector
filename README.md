@@ -10,7 +10,9 @@ Disco 프로젝트 `openconnector`의 `web` 서비스가 `connector.bvlt.run`에
 - 콘솔 주소: `https://connector.bvlt.run/admin`
 - API 문서: `https://connector.bvlt.run/api/openapi.json`
 
-콘솔을 열려면 Cloudflare Access에서 `connector.bvlt.run/admin`과 하위 경로를 보호하고, `hena.dev` 및 `ambivalent.dev` 이메일 도메인을 허용합니다. Disco의 `openconnector` 프로젝트에는 `ADMIN_ORIGIN=https://connector.bvlt.run`, `ADMIN_ACCESS_ISSUER`(예: `https://팀이름.cloudflareaccess.com`), `ADMIN_ACCESS_AUDIENCE`(Access 앱의 AUD), `ADMIN_DATABASE_URL`, `CONNECTOR_ADMIN_TOKEN`을 설정합니다. 공급자 연결을 콘솔에서 저장할 경우 `CONNECTOR_ADMIN_COMPANY_KEY`는 API의 암호화 키와 일치해야 합니다. Access 설정이 없으면 콘솔 경로는 열리지 않습니다.
+콘솔을 열려면 Cloudflare Access에서 `connector.bvlt.run/admin`과 하위 경로를 보호하고, `hena.dev` 및 `ambivalent.dev` 이메일 도메인을 허용합니다. Disco의 `openconnector` 프로젝트에는 `ADMIN_ORIGIN=https://connector.bvlt.run`, `ADMIN_ACCESS_ISSUER`(예: `https://팀이름.cloudflareaccess.com`), `ADMIN_ACCESS_AUDIENCE`(Access 앱의 AUD), `ADMIN_DATABASE_URL`을 설정합니다. Access 설정이 없으면 콘솔 경로는 열리지 않습니다.
+
+Disco에서 `CONNECTOR_ADMIN_TOKEN`은 선택 사항입니다. 설정하면 Access 인증 후 토큰 입력 화면이 표시되고, 비워두면 Access 인증만으로 콘솔에 들어갑니다. 로컬 콘솔에는 기존대로 토큰이 필요합니다. 공급자 연결을 콘솔에서 저장할 경우 `CONNECTOR_ADMIN_COMPANY_KEY`는 API의 암호화 키와 일치해야 합니다.
 
 ## 로컬 실행
 

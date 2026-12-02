@@ -10,6 +10,7 @@ import { QuickStart } from "./quick-start";
 import { CopyExample } from "./copy-example";
 import { DeleteModel } from "./delete-model";
 import { requestStates } from "../lib/usage";
+import { accessOnly } from "../lib/server";
 
 type Data = Awaited<ReturnType<typeof projectDetails>>;
 type Localized = { locale: Locale };
@@ -56,7 +57,12 @@ export function Shell({ locale, projects, project, active, children }: Localized
       <header className="topbar">
         <ProjectSwitcher locale={locale} selected={project} allHref={url(locale, "projects")}
           options={projects.map((p) => ({ id: p.id, label: nameOf(p), href: url(locale, active === "projects" ? "overview" : active, p.id) }))} />
-        <div className="top-actions"><LanguagePicker locale={locale} /><form action={logout.bind(null, locale)}><button>{t("로그아웃", "Log out")}</button></form></div>
+        <div className="top-actions">
+          <LanguagePicker locale={locale} />
+          {accessOnly()
+            ? <a href="/cdn-cgi/access/logout">{t("Access 로그아웃", "Log out of Access")}</a>
+            : <form action={logout.bind(null, locale)}><button>{t("로그아웃", "Log out")}</button></form>}
+        </div>
       </header>
       <main className="content" id="main" tabIndex={-1}>{children}</main>
     </div>

@@ -1,8 +1,8 @@
 import "server-only";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import pg from "pg";
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { cookies, headers } from "next/headers";
+import { notFound, redirect } from "next/navigation";
 import { encryptionKey } from "@connector/api/console-crypto";
 import { workerVaultWriter } from "@connector/api/console-vault";
 import { gatewayApiBase, makeEnvironmentCheck } from "@connector/api/console-environment";
@@ -44,11 +44,16 @@ async function sessionId() {
   return /^[A-Za-z0-9_-]{43}$/.test(value) ? digest(value).toString("hex") : null;
 }
 export const sessionIsActive = (id: string) => (sessions.get(id) ?? 0) > Date.now();
+export const accessOnly = () => Boolean(process.env.ADMIN_ACCESS_PROXY_SECRET && !process.env.CONNECTOR_ADMIN_TOKEN);
 export async function activeSessionId() {
   const id = await sessionId();
   return id && sessionIsActive(id) ? id : null;
 }
 export async function authenticated() {
+  if (accessOnly()) {
+    const assertion = (await headers()).get("x-connector-admin-access");
+    return assertion !== null && timingSafeEqual(digest(assertion), digest(process.env.ADMIN_ACCESS_PROXY_SECRET!));
+  }
   const id = await sessionId();
   if (!id) return false;
   if ((sessions.get(id) ?? 0) > Date.now()) return true;
@@ -56,7 +61,9 @@ export async function authenticated() {
   return false;
 }
 export async function requireSession(locale: Locale) {
-  if (!await authenticated()) redirect(`/${locale}/login`);
+  if (await authenticated()) return;
+  if (accessOnly()) notFound();
+  redirect(`/${locale}/login`);
 }
 export async function endSession() {
   const id = await sessionId();
