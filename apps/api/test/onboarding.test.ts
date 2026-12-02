@@ -7,8 +7,10 @@ import { createApp } from "../src/app.js";
 import { migrate } from "../src/bootstrap.js";
 import {
   ConsoleNotFound, createInitialWorkspace, createProject, issueProjectKey, listCompanyConnections, listWorkspaceConnections, listWorkspaces, projectDetails,
-  renameCompanyConnection, saveCompanyConnection, saveCompanyModel, saveWorkspaceConnection, shareCompanyConnection, StaleConnection,
+  listWorkspaceModels, ModelConflict, publishWorkspaceModel, renameCompanyConnection, saveCompanyConnection, saveCompanyModel,
+  saveWorkspaceConnection, saveWorkspaceModel, shareCompanyConnection, StaleConnection,
 } from "../src/console/store.js";
+import { findRoute } from "../src/store.js";
 import type { AssetStore } from "../src/media/assets.js";
 import { processNextJob } from "../src/media/worker.js";
 import { builtinProviders } from "../src/providers/registry.js";
@@ -278,4 +280,39 @@ test("console setup provisions one key for text, image, and speech, and shows th
   assert.equal(after?.state, "not_sent");
   assert.equal(after?.connection_id, imageConnection);
   assert.equal(calls.seedream, 1);
+
+  const legacy = before.routes.find((route) => route.provider_model === textModel.model)!;
+  await publishWorkspaceModel(pool, project, legacy.id);
+  await assert.rejects(publishWorkspaceModel(pool, project, legacy.id), ModelConflict);
+  assert.equal((await listWorkspaceModels(pool, workspace)).length, 1);
+  await saveWorkspaceModel(pool, workspace, { ...textModel, alias: "workspace-text" });
+  await assert.rejects(saveWorkspaceModel(pool, (await projectDetails(pool, thirdProject)).project.workspace_id, textModel), ConsoleNotFound);
+  const consumer = await createProject(pool, "Workspace model consumer", workspace);
+  const consumerKey = await issueProjectKey(pool, consumer);
+  const inherited = await projectDetails(pool, consumer);
+  assert.equal(inherited.routes.filter((route) => route.is_default).length, 1);
+  assert.equal(inherited.routes.find((route) => route.is_default)?.alias, legacy.alias);
+  assert.ok(inherited.routes.every((route) => route.workspace_model));
+  assert.equal((await findRoute(pool, { workspace_id: workspace, project_id: project, key_id: console.keys[0].id }))?.id, legacy.id);
+  assert.equal((await (await request("/models", consumerKey)).json()).data.some((entry: { id: string }) => entry.id === "workspace-text"), true);
+  const inheritedResponse = await request("/chat/completions", consumerKey, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: "Hello" }], max_completion_tokens: 10, stream: true, stream_options: { include_usage: true } }),
+  });
+  assert.equal(inheritedResponse.status, 200);
+  assert.match(await inheritedResponse.text(), /Connected/);
+  assert.equal((await projectDetails(pool, consumer)).spend.settled, "12");
+  await shareCompanyConnection(pool, project, "elevenlabs", voiceConnection);
+  await saveWorkspaceModel(pool, workspace, {
+    ...common, provider: "elevenlabs", connectionId: voiceConnection, alias: "voice/workspace", model: "fixture-voice",
+    unitRate: 10n, voiceId: "mockVoice", voiceAlias: "narrator-ko", maxTextLength: 100, maxUnitsPerByte: 1,
+  });
+  const inheritedSpeech = await request("/jobs/speech", consumerKey, {
+    method: "POST", headers: { "content-type": "application/json", "idempotency-key": "inherited-speech" },
+    body: JSON.stringify({ input: "안녕", voice: "narrator-ko" }),
+  });
+  assert.equal(inheritedSpeech.status, 202);
+  assert.equal(await processNextJob(worker), true);
+  assert.equal(calls.elevenlabs, 2);
+  assert.equal((await projectDetails(pool, consumer)).spend.settled, "32");
 });

@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { CompanyConnection, ConsoleRoute, ProjectSummary, UsageFilter, listWorkspaceConnections, projectDetails } from "@connector/api/console-store";
 import { isProviderId, qualifiedTextModelId, supportedModelIds, supportsWorkloadIdentity, type ProviderId } from "@connector/api/provider-catalog";
 import type { ConsoleEnvironment } from "@connector/api/console-environment";
-import { addInitialWorkspace, addProject, connectChatgpt, editWorkspaceConnection, login, logout, removeChatgptSession, renameProjectOAuthConnection, saveConnection, shareConnection, update } from "../lib/actions";
+import { addInitialWorkspace, addProject, changeWorkspaceModel, connectChatgpt, editWorkspaceConnection, login, logout, removeChatgptSession, renameProjectOAuthConnection, saveConnection, shareConnection, update, useProjectModelInWorkspace } from "../lib/actions";
 import { capabilities, capabilityLabels, dollars, isCapability, labels, providers, sections, url, words, workspaceConnectionsUrl, type Locale, type Section } from "../lib/locale";
 import IssueKey from "./issue-key";
 import { FilterPicker, LanguagePicker, ProjectSwitcher, ProviderPicker, WorkspacePicker } from "./pickers";
@@ -47,7 +47,7 @@ export function Shell({ locale, projects, project, workspace, active, children }
         <p className="kicker">{t("관리", "MANAGE")}</p>
         {sections.map((section) => {
           const unavailable = !project && section !== "projects" && section !== "settings" && section !== "providers";
-          const href = section === "providers" && !project ? workspaceConnectionsUrl(locale, workspaceId) : url(locale, section, project);
+          const href = section === "providers" ? workspaceConnectionsUrl(locale, workspaceId) : url(locale, section, project);
           return unavailable
             ? <span className="nav-item disabled" key={section}><Icon name={section} />{menu[section]}</span>
             : <Link className="nav-item" key={section} href={href} aria-current={active === section ? "page" : undefined}>
@@ -102,6 +102,7 @@ export function Flash({ locale, error, notice }: Localized & { error?: string; n
       "Disconnected locally. Remote revocation was not confirmed; remove the app in ChatGPT settings."),
     "connection-shared": t("이제 같은 워크스페이스의 프로젝트에서 이 연결을 선택할 수 있습니다.",
       "Projects in this workspace can now select this connection."),
+    "model-published": t("기존 키로 이 모델을 워크스페이스에 추가했습니다.", "This model is now available in the workspace using its existing connection."),
   };
   return notice ? <p className="notice" role="status">{Object.hasOwn(notices, notice) ? notices[notice] : t("변경 사항을 저장했습니다.","Changes saved.")}</p> : null;
 }
@@ -126,7 +127,7 @@ export function Projects({ locale, projects, workspaces, workspace, provider }: 
     <div className="columns">
       <section className="panel"><h2>{t("프로젝트 목록", "Project list")}</h2>
       {projects.length ? <ul className="rows">{projects.map((p) => <li key={p.id}><Link href={url(locale,"overview",p.id)}>{nameOf(p)}</Link>
-        <Link href={url(locale, "providers", p.id)}>{labels(locale).providers}</Link>
+        <Link href={workspaceConnectionsUrl(locale, p.workspace_id)}>{labels(locale).providers}</Link>
       </li>)}</ul> : <p className="empty">{t("프로젝트가 없습니다. 오른쪽에서 첫 프로젝트를 만드세요.", "No projects yet. Create your first project using the form.")}</p>}</section>
       <section className="panel" id="new-project"><h2>{t("새 프로젝트", "New project")}</h2><form action={addProject.bind(null, locale)} className="form">
         {provider && isProviderId(provider) && <input type="hidden" name="provider" value={provider} />}
@@ -235,7 +236,7 @@ function WorkspaceConnectionActions({ locale, workspace, company, connection, pr
         <p className="help">{t("이 연결을 쓰는 모든 프로젝트 모델이 전환됩니다. 이미 대기 중인 작업은 새 키로 보내지 않습니다.",
           "All models using this connection switch together. Queued work is not sent with the new key.")}</p>
         {connection.models.length > 0 && <ul aria-label={t("영향받는 모델", "Affected models")}>{connection.models.map((model) =>
-          <li key={model.id}>{model.project_name ?? short(model.project)} · <code className="model-call-id">{model.alias}</code></li>)}</ul>}
+          <li key={model.id}>{model.project_name ?? (model.project ? short(model.project) : t("워크스페이스", "Workspace"))} · <code className="model-call-id">{model.alias}</code></li>)}</ul>}
         <Input label={t("새 API 키", "New API key")} name="provider_key" type="password" />
         {connection.provider === "opencode-go" && <GoPolicy locale={locale} />}
         <button>{t("키 교체 저장", "Save replacement key")}</button>
@@ -271,80 +272,31 @@ function chatgptPreviewNotice(locale: Locale) {
     "Connecting and using ChatGPT OAuth is supported only in the local console.");
 }
 
-export function WorkspaceConnections({ locale, workspace, company, connections, selected, type, allowChatgptPreview }: Localized & {
-  workspace: string; company: boolean; selected?: string; type?: string; allowChatgptPreview: boolean;
-  connections: Awaited<ReturnType<typeof listWorkspaceConnections>>;
-}) {
-  const t = words(locale);
-  const path = workspaceConnectionsUrl(locale, workspace);
-  const selectedProvider = selected && isProviderId(selected) ? providers[selected] : undefined;
-  const capability = type && isCapability(type) ? type : selectedProvider?.capability ?? "chat";
-  const available = Object.values(providers).filter(({ id, capability: kind }) => id !== "openai-chatgpt" && kind === capability);
-  const provider = selectedProvider?.capability === capability ? selectedProvider : available[0];
-  const plan = provider.id === "openai-chatgpt";
-  const vertex = provider.id === "google-vertex";
-  const typePath = `${path}?type=${capability}`;
-  return <>
-    <Title title={labels(locale).providers} tag={`${t("워크스페이스", "WORKSPACE")} · ${short(workspace)}`}
-      desc={t("회사 API 키를 한 번 등록하고, 각 프로젝트에서 사용할 연결을 선택합니다.", "Register a company API key once, then select the connection in each project.")} />
-    <CapabilityTabs locale={locale} path={path} active={capability} />
-    <section className="panel capability-scope">
-      <h2>{t("공급자 선택", "Choose a provider")}</h2>
-      <ProviderPicker locale={locale} current={plan ? "openai" : provider.id}
-        options={available.map(({ id, name }) => ({ id, label: name, href: `${typePath}&provider=${id}` }))} />
-    </section>
-    {(provider.id === "openai" || plan) && <OpenAIAuthTabs locale={locale} typePath={typePath} plan={plan} />}
-    <div className="columns">
-      <section className="panel" aria-labelledby="workspace-connections-title">
-        <h2 id="workspace-connections-title">{t("저장된 연결", "Saved connections")}</h2>
-        {connections.length ? <ul className="connection-list">{connections.map((connection) => <li key={connection.id}>
-          <strong>{connection.name}</strong>
-          <small>{providers[connection.provider].name} · {connection.api_key_verified_at
-            ? t("저장 시 키 확인됨", "Key verified on save") : t("저장됨 · 인증 미확인", "Saved · Authentication unverified")}</small>
-          <WorkspaceConnectionActions locale={locale} workspace={workspace} company={company} connection={connection} />
-        </li>)}</ul> : <p className="empty">{t("아직 공유할 연결이 없습니다.", "No connections available to share yet.")}</p>}
-      </section>
-      <div className="provider-side">
-        <section className="panel" aria-labelledby="add-workspace-connection">
-          <h2 id="add-workspace-connection">{plan || vertex ? provider.name : t("회사 연결 추가", "Add a company connection")}</h2>
-          {plan ? <p className="help">{allowChatgptPreview
-            ? t("프로젝트를 추가한 후 ChatGPT 계정을 연결하세요.", "Add a project before connecting a ChatGPT account.")
-            : chatgptPreviewNotice(locale)}</p>
-            : vertex ? <p className="help">{t("프로젝트를 추가한 후 서버에 설정된 워크로드 ID로 연결하세요.",
-              "Add a project before connecting a server-configured workload identity.")}</p>
-            : !company ? <p className="help">{t("연결을 저장하려면 먼저 암호화 키를 설정하세요.", "Configure the encryption key before saving connections.")}</p>
-            : <WorkspaceKeyForm key={provider.id} locale={locale} workspace={workspace} provider={provider.id} />}
-        </section>
-        <section className="panel"><h2>{t("모델", "Models")}</h2>
-          {supportedModelIds(provider.id) && <p className="help">{t("지원 모델", "Supported models")}: {supportedModelIds(provider.id)?.join(", ")}</p>}
-          <p className="empty">{t("이 워크스페이스에 프로젝트가 아직 없습니다.", "This workspace has no projects yet.")}</p>
-          <Link href={`${url(locale, "projects")}?workspace=${workspace}&provider=${provider.id}#new-project`}>{t("프로젝트 추가", "Add a project")}</Link>
-        </section>
-      </div>
-    </div>
-  </>;
-}
-
-export function Routing({ locale, data, connections, workspaceConnections, company, byok, type, selected, model, chatgpt, allowChatgptPreview, connection, planModels }: Localized & {
-  data: Data; connections: CompanyConnection[]; workspaceConnections: WorkspaceConnection[]; company: boolean; byok: boolean; type?: string; selected?: string; model?: string;
+export function Routing({ locale, routes, workspace, project: pid, projects, connections, workspaceConnections,
+  company, byok, type, selected, model, chatgpt, allowChatgptPreview, connection, planModels }: Localized & {
+  routes: ConsoleRoute[]; workspace: string; project?: string; projects?: ProjectSummary[];
+  connections: CompanyConnection[]; workspaceConnections: WorkspaceConnection[]; company: boolean; byok: boolean; type?: string; selected?: string; model?: string;
   chatgpt: boolean; allowChatgptPreview: boolean; connection?: string; planModels: { id: string; models: string[] | null }[];
 }) {
   const t = words(locale);
-  const pid = data.project.id;
-  const path = url(locale, "providers", pid);
-  const candidate = data.routes.find((route) => route.id === model);
+  const workspacePath = workspaceConnectionsUrl(locale, workspace);
+  const path = pid ? url(locale, "providers", pid) : workspacePath;
+  const candidate = routes.find((route) => route.id === model && (!pid || !route.workspace_model));
   const selectedProvider = selected && isProviderId(selected) ? providers[selected] : undefined;
   const capability = type && isCapability(type) ? type : candidate?.capability ?? selectedProvider?.capability ?? "chat";
   const edit = candidate?.capability === capability ? candidate : undefined;
-  const configured = data.routes.filter((route) => route.capability === capability);
+  const configured = routes.filter((route) => route.capability === capability);
   const defaultRoute = configured.find((route) => route.is_default);
   const allowed = Object.values(providers).filter((provider) => provider.capability === capability);
   const selectedId = selectedProvider?.capability === capability ? selectedProvider.id : undefined;
   const chosen = allowed.find((provider) => provider.id === (edit?.provider ?? selectedId ?? defaultRoute?.provider)) ?? allowed[0];
   const names = capabilityLabels(locale);
-  const title = <Title title={labels(locale).providers} desc={t("기능과 공급자 연결을 고른 뒤, 이 프로젝트의 모델을 설정하세요.",
-    "Choose a capability and provider connection, then configure the models for this project.")} />;
-  const tabs = <CapabilityTabs locale={locale} path={path} active={capability} routes={data.routes} />;
+  const title = <Title title={labels(locale).providers} tag={!pid ? `${t("워크스페이스", "WORKSPACE")} · ${short(workspace)}` : undefined}
+    desc={pid ? t("이 프로젝트에서 사용하는 모델과 기존 프로젝트 전용 설정입니다.",
+      "View models used by this project and manage its existing project-specific settings.")
+      : t("공급자 연결과 모델을 한 번 설정하면 이 워크스페이스의 프로젝트에서 사용할 수 있습니다.",
+        "Set up provider connections and models once for projects in this workspace.")} />;
+  const tabs = <CapabilityTabs locale={locale} path={path} active={capability} routes={routes} />;
   if (!chosen) return <>{title}{tabs}<p className="panel">{t("이 기능을 지원하는 공급자가 아직 없습니다.", "No provider supports this capability yet.")}</p></>;
   const { id: kind, prefix, pricing } = chosen;
   const plan = capability === "chat" && chatgpt;
@@ -358,7 +310,14 @@ export function Routing({ locale, data, connections, workspaceConnections, compa
     ? available.find((connection) => connection.id === edit.connection_id)?.id
     : plan ? available[0]?.id : available.length === 1 ? available[0].id : undefined);
   const models = planModels.find((entry) => entry.id === selectedConnection)?.models ?? [];
+  const projectOnlyProvider = !pid && (plan || kind === "google-vertex");
+  const defaultAction = pid ? update.bind(null, locale, pid, "default-model")
+    : changeWorkspaceModel.bind(null, locale, workspace, "default");
+  const saveAction = pid ? update.bind(null, locale, pid, "save-model")
+    : changeWorkspaceModel.bind(null, locale, workspace, "save");
+  const modelScope = pid ? { project: pid } : { workspace };
   return <>{title}{tabs}
+    {pid && <p className="help"><Link href={workspacePath}>{t("워크스페이스 모델 관리", "Manage workspace models")}</Link></p>}
     <section className="panel capability-scope">
       <div><h2>{t(`${names[capability]} 연결`, `${names[capability]} integration`)}</h2>
         <p className="help">{t("선택한 기능에서 사용할 공급자를 고르세요.", "Select a provider for this capability.")}</p></div>
@@ -371,7 +330,7 @@ export function Routing({ locale, data, connections, workspaceConnections, compa
       <p className="help">{t("지원 모델", "Supported models")}: {supportedModelIds(kind)?.join(", ")}</p>}
     <div className="columns">
       <div className="provider-side">
-        <CompanyConnections locale={locale} project={pid} workspace={data.project.workspace_id} provider={kindId} company={company}
+        <CompanyConnections locale={locale} project={pid} workspace={workspace} provider={kindId} company={company}
           connections={providerConnections} workspaceConnections={workspaceConnections} allowChatgptPreview={allowChatgptPreview}
         planPath={plan && edit ? `${planPath}&model=${edit.id}` : planPath} selectedConnection={selectedConnection} />
       <section className="panel" aria-labelledby="configured-models-title">
@@ -395,25 +354,37 @@ export function Routing({ locale, data, connections, workspaceConnections, compa
           </div>
           <div className="buttons">
             {r.capability === "chat" && <CopyExample locale={locale} label={t("호출 ID", "Model ID")} text={r.alias} />}
-            {r.is_default ? <span className="status ready">{t("기본", "Default")}</span> : r.provider !== "openai-chatgpt" && <form action={update.bind(null,locale,pid,"default-model")}>
+             {r.is_default ? <span className="status ready">{t("기본", "Default")}</span> : r.provider !== "openai-chatgpt" && (!pid || !r.workspace_model) && <form action={defaultAction}>
               <input type="hidden" name="model_id" value={r.id} /><input type="hidden" name="provider" value={r.provider} />
               <button>{t("기본으로 지정", "Set as default")}</button>
             </form>}
-            <Link href={`${r.provider === "openai-chatgpt" ? planPath : `${typePath}&provider=${r.provider}`}&model=${r.id}#provider-form`}>{t("편집", "Edit")}</Link>
-            <DeleteModel locale={locale} project={pid} id={r.id} provider={r.provider} model={r.alias} isDefault={r.is_default} />
+             <Link href={`${pid && r.workspace_model ? `${workspacePath}?type=${capability}&provider=${r.provider}`
+               : r.provider === "openai-chatgpt" ? planPath : `${typePath}&provider=${r.provider}`}&model=${r.id}#provider-form`}>{t("편집", "Edit")}</Link>
+             {pid && !r.workspace_model && !r.byok_connection_id && connection?.auth_mode === "api-key" && <form action={useProjectModelInWorkspace.bind(null, locale, pid)}>
+               <input type="hidden" name="provider" value={r.provider} /><input type="hidden" name="model_id" value={r.id} />
+               <button>{t("워크스페이스에 추가", "Add to workspace")}</button>
+             </form>}
+             {(!pid || !r.workspace_model) && <DeleteModel locale={locale} scope={modelScope} id={r.id} provider={r.provider} model={r.alias} isDefault={r.is_default} />}
           </div>
           </li>;
         })}</ul> : <p className="empty">{t("이 기능에 등록된 모델이 없습니다.", "No models configured for this capability.")}</p>}
-        {defaultRoute && ((byok && providers[defaultRoute.provider].byok) || defaultRoute.byok_connection_id)
+        {pid && defaultRoute && !defaultRoute.workspace_model && ((byok && providers[defaultRoute.provider].byok) || defaultRoute.byok_connection_id)
           ? <Byok locale={locale} project={pid} route={defaultRoute} enabled={byok} /> : null}
       </section>
+      {!pid && <section className="panel"><h2>{t("프로젝트", "Projects")}</h2>
+        <Link href={`${url(locale, "projects")}?workspace=${workspace}#new-project`}>{t("프로젝트 추가", "Add a project")}</Link>
+        {projects?.length ? <ul className="rows">{projects.map((project) => <li key={project.id}>
+          <Link href={url(locale, "providers", project.id)}>{nameOf(project)} · {t("프로젝트 전용 설정", "Project-specific settings")}</Link>
+        </li>)}</ul> : null}
+      </section>}
       </div>
       <section className="panel" id="provider-form"><h2>{edit ? t("모델 편집", "Edit model") : t("모델 추가", "Add a model")}</h2>
       {plan && !allowChatgptPreview ? <p className="help">{chatgptPreviewNotice(locale)}</p> :
+       projectOnlyProvider ? <p className="help">{t("이 인증 방식은 프로젝트 전용 설정에서 연결합니다.", "This authentication method is configured in project-specific settings.")}</p> :
        !available.length ? <p className="help"><a href="#company-connections">{t("먼저 공급자 연결을 추가하세요.", "Add a provider connection first.")}</a></p> :
       plan && !models.length ? <p className="help">{t("이 연결에 선택할 모델이 없습니다. ChatGPT 계정의 플랜 권한을 확인하고 다시 연결하세요.",
         "This connection has no selectable models. Check the ChatGPT account’s plan access and connect again.")}</p> :
-      <form className="form" key={`${kindId}:${edit?.id ?? ""}:${selectedConnection ?? ""}`} action={update.bind(null,locale,pid,"save-model")}>
+       <form className="form" key={`${kindId}:${edit?.id ?? ""}:${selectedConnection ?? ""}`} action={saveAction}>
         <input type="hidden" name="provider" value={kindId} /><input type="hidden" name="model_id" value={edit?.id ?? ""} />
         {plan ? <input type="hidden" name="connection_id" value={selectedConnection} /> :
         <FilterPicker label={t("공급자 연결", "Provider connection")} name="connection_id" value={selectedConnection}
@@ -424,8 +395,10 @@ export function Routing({ locale, data, connections, workspaceConnections, compa
             value={edit && models.includes(edit.provider_model) ? edit.provider_model : models.length === 1 ? models[0] : undefined}
             placeholder={t("모델 선택", "Choose a model")} options={models.map((id) => ({ value: id, label: id }))} />
           : <Input label={t("공급자 모델 ID", "Provider model ID")} name="model" value={edit?.provider_model} />}
-          {capability !== "chat" && <Input label={t("API 별칭", "API alias")} name="alias"
-            value={edit?.alias ?? (configured.length === 0 ? `${prefix}/primary` : `${prefix}/`)} />}</div>
+           {capability !== "chat" && <Input label={t("API 별칭", "API alias")} name="alias"
+             value={edit?.alias ?? (configured.length === 0 ? `${prefix}/primary` : `${prefix}/`)} />}
+           {!pid && capability === "chat" && !plan && <Input label={t("API 별칭 (선택)", "API alias (optional)")} name="alias" value={edit?.alias} optional />}
+        </div>
         {capability === "chat" && <p className="help">{edit
           ? <>{t("호출 ID", "Model ID")}: <code>{edit.alias}</code></>
           : t("저장하면 공급자/모델 형식의 호출 ID가 자동으로 생성됩니다.", "Saving creates a provider/model ID for API calls.")}</p>}
@@ -462,7 +435,7 @@ export function Routing({ locale, data, connections, workspaceConnections, compa
 }
 function CompanyConnections({ locale, project, workspace, provider, company, connections, workspaceConnections, planPath, selectedConnection,
   allowChatgptPreview }: Localized & {
-  project: string; workspace: string; provider: ProviderId; company: boolean; connections: CompanyConnection[]; planPath: string; selectedConnection?: string;
+  project?: string; workspace: string; provider: ProviderId; company: boolean; connections: CompanyConnection[]; planPath: string; selectedConnection?: string;
   workspaceConnections: WorkspaceConnection[]; allowChatgptPreview: boolean;
 }) {
   const t = words(locale);
@@ -473,13 +446,15 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
   const managedConnections = new Map(workspaceConnections.map((connection) => [connection.id, connection]));
   return <section className="panel" id="company-connections" aria-labelledby="company-connections-title">
     <h2 id="company-connections-title">{t("공급자 연결", "Provider connections")}</h2>
-    {chatgpt ? allowChatgptPreview ? <>
+    {chatgpt ? !allowChatgptPreview ? <p className="help">{chatgptPreviewNotice(locale)}</p> : !project ?
+      <p className="help">{t("로컬 콘솔의 프로젝트 전용 설정에서 ChatGPT 계정을 연결하세요.",
+        "Connect a ChatGPT account in the local console’s project-specific settings.")}</p> : <>
       <p className="help">{t("ChatGPT 계정으로 로그인하면 이 프로젝트에서 사용할 수 있는 모델을 보여 줍니다.",
         "Sign in to ChatGPT to see the models this project can use.")}</p>
       <p className="help">{t("Connector의 금액·출력 상한이 적용되지 않습니다. ChatGPT에서 한도를 설정하고 한도 초과 시 크레딧 사용을 끄세요.",
         "Connector dollar and output caps do not apply. Set limits in ChatGPT and turn off credits after reaching plan limits.")}{" "}
         <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">{t("ChatGPT 사용량 ↗", "ChatGPT Usage ↗")}</a></p>
-    </> : <p className="help">{chatgptPreviewNotice(locale)}</p> : <p className="help">{vertex
+    </> : <p className="help">{vertex
       ? t("Vertex AI는 서버에 설정한 Google Cloud 서비스 계정을 사용합니다. API 키는 입력하지 않습니다.",
         "Vertex AI uses a Google Cloud service account configured on the server. Do not enter an API key.")
       : t("여기서 등록한 회사 키는 같은 워크스페이스의 프로젝트에서 골라 쓸 수 있습니다.",
@@ -498,7 +473,7 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
          {allowChatgptPreview && !connection.disabled_at && <Link href={`${planPath}&connection=${connection.id}#provider-form`}
         aria-current={selectedConnection === connection.id ? "true" : undefined}>
           {selectedConnection === connection.id ? t("선택한 계정", "Selected account") : t("이 계정의 모델 보기", "Choose this account")}</Link>}
-          {company && allowChatgptPreview && <div className="buttons">
+          {project && company && allowChatgptPreview && <div className="buttons">
           <form action={connectChatgpt.bind(null, locale, project)}>
             <input type="hidden" name="connection_id" value={connection.id} />
             <button>{t("다시 로그인", "Sign in again")}</button>
@@ -513,7 +488,7 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
         : <small className={`status ${connection.api_key_verified_at ? "ready" : "unknown"}`}>
           {connection.api_key_verified_at ? t("저장 시 키 확인됨", "Key verified on save") : t("저장됨 · 인증 미확인", "Saved · Authentication unverified")}
         </small>}
-      {connection.auth_mode !== "api-key" && <details className="advanced"><summary>{t("이름 변경", "Rename")}</summary>
+      {project && connection.auth_mode !== "api-key" && <details className="advanced"><summary>{t("이름 변경", "Rename")}</summary>
         <form className="form" action={renameProjectOAuthConnection.bind(null, locale, project, provider)}>
           <input type="hidden" name="connection_id" value={connection.id} />
           <Input label={t("연결 이름", "Connection name")} name="name" value={connection.name} />
@@ -522,13 +497,13 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
       </details>}
       {connection.auth_mode === "api-key" && (connection.workspace_available
         ? <small>{t("워크스페이스에서 사용 가능", "Available in this workspace")}</small>
-        : <form action={shareConnection.bind(null, locale, project, provider)}>
+        : project && <form action={shareConnection.bind(null, locale, project, provider)}>
           <input type="hidden" name="connection_id" value={connection.id} />
           <button>{t("워크스페이스에서 사용 가능으로 전환", "Make available in this workspace")}</button>
         </form>)}
       {managed && <WorkspaceConnectionActions locale={locale} workspace={workspace} company={company}
         project={project} connection={managed} />}
-      {connection.auth_mode === "api-key" && !connection.workspace_available && !connection.shared && company && <details className="advanced">
+      {project && connection.auth_mode === "api-key" && !connection.workspace_available && !connection.shared && company && <details className="advanced">
           <summary>{t("API 키 교체", "Rotate API key")}</summary>
           <form className="form" action={saveConnection.bind(null, locale, project, provider, true, "api-key")}>
             <input name="connection_id" type="hidden" value={connection.id} />
@@ -540,7 +515,7 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
           </form>
         </details>}
     </li>; })}</ul> : <p className="empty">{t("등록된 공급자 연결이 없습니다.", "No provider connections yet.")}</p>}
-     {chatgpt && allowChatgptPreview && (company ? <form className="form connection-form" action={connectChatgpt.bind(null, locale, project)}>
+     {project && chatgpt && allowChatgptPreview && (company ? <form className="form connection-form" action={connectChatgpt.bind(null, locale, project)}>
       <Input label={t("연결 이름 (선택)", "Connection name (optional)")} name="name" optional />
       <label className="check"><input type="checkbox" name="accept_policy" value="yes" required />
         {t("이 프로젝트에서 ChatGPT 플랜 한도를 사용합니다.", "Use this ChatGPT plan’s limits for this project.")}</label>
@@ -551,7 +526,7 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
     {!company && !chatgpt ? <p className="help"><Link href={url(locale, "settings", project)}>
       {t("공급자 연결을 저장하려면 암호화 설정을 확인하세요.", "Check encryption settings to save provider connections.")}
     </Link></p> : null}
-    {company && supportsWorkloadIdentity(provider) && <details className="advanced" open={vertex || undefined}>
+     {project && company && supportsWorkloadIdentity(provider) && <details className="advanced" open={vertex || undefined}>
       <summary>{t("워크로드 ID로 연결 (OAuth)", "Connect with workload identity (OAuth)")}</summary>
       <p className="help">{t("서버에 이 프로젝트용으로 등록한 워크로드 프로필의 이름을 입력하세요. 토큰이나 개인 구독 로그인은 사용하지 않습니다.",
         "Enter the server-configured workload profile for this project. Do not enter a token or sign in with a personal subscription.")}</p>

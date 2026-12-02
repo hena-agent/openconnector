@@ -69,10 +69,10 @@ export async function enqueue(
     }
     const { rows: [route] } = await client.query<MediaRoute>(`
       SELECT m.*, c.payer, c.id AS connection_id, (c.disabled_at IS NULL AND c.credential IS NOT NULL) AS available
-      FROM project_models m
+      FROM effective_project_models m
       JOIN connections c ON (c.workspace_id, c.id, c.provider) = (m.workspace_id, coalesce(m.byok_connection_id, m.connection_id), m.provider)
-      WHERE m.workspace_id = $1 AND m.project_id = $2 AND m.capability = $3
-        AND (CASE WHEN $4::text IS NULL THEN m.is_default ELSE m.alias = $4 OR m.provider_model = $4 END)
+      WHERE m.workspace_id = $1 AND m.effective_project_id = $2 AND m.capability = $3
+        AND (CASE WHEN $4::text IS NULL THEN m.effective_is_default ELSE m.alias = $4 OR m.provider_model = $4 END)
       ORDER BY (m.alias = $4) DESC NULLS LAST LIMIT 1
     `, [auth.workspace_id, auth.project_id, request.capability, request.model ?? null]);
     if (!route) throw new MediaModelNotFound();
