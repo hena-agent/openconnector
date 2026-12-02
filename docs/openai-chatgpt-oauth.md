@@ -10,6 +10,8 @@ OpenAI API 키는 기존 방식대로 Platform API를 사용한다. **OpenAI · 
 
 콘솔 로그인에는 별도 환경변수나 터미널 명령이 필요 없다. API는 루프백에 바인딩된 경우에만 OAuth 모델을 호출한다. 기존 모델 및 OpenAI API 키 설정은 그대로 유지된다. 외부 프록시를 통해 공개하거나 다른 사람에게 해당 프로젝트 키를 공유하지 않는다. `CONNECTOR_CHATGPT_PLAN_PROJECTS`를 지정하면 API의 OAuth 호출을 나열한 프로젝트에만 제한할 수 있다.
 
+운영 콘솔에는 안내만 표시된다. 현재 연동은 OpenAI가 공개한 `127.0.0.1` 콜백 방식을 사용한다. OpenAI는 원격 호스팅 앱의 ChatGPT 플랜 연동에 [별도 신청 경로](https://openai.com/form/sign-in-with-chatgpt-interest/)를 안내한다.
+
 권한을 분리한 PostgreSQL 로그인을 사용한다면 DB 소유자가 마이그레이션 `016` 후 `ops/postgres-chatgpt-oauth.sql`과 `ops/postgres-chatgpt-console.sql`을 적용한다. 연결 항목의 **다시 로그인**은 같은 계정의 인증과 모델 목록을 갱신한다. 기존 연결 ID와 모델 별칭은 유지된다. 다른 ChatGPT 계정을 쓰려면 새 연결을 만든다.
 
 ```sh

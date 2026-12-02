@@ -35,6 +35,7 @@ export interface ProjectSummary {
 export interface ConsoleRoute {
   id: string;
   is_default: boolean;
+  workspace_model: boolean;
   provider: ProviderId;
   capability: "chat" | "image" | "speech";
   provider_model: string;
@@ -148,7 +149,7 @@ async function selectableConnection(client: PoolClient, project: ProjectSummary,
 
 export async function listWorkspaceConnections(pool: Pool, workspace: string) {
   return (await pool.query<Omit<CompanyConnection, "shared" | "workspace_available"> & {
-    project_count: number; model_count: number; models: { id: string; alias: string; project: string; project_name: string | null }[];
+    project_count: number; model_count: number; models: { id: string; alias: string; project: string | null; project_name: string | null }[];
   }>(`
     SELECT w.connection_id AS id,w.provider,w.name,c.auth_mode,c.api_key_verified_at,c.disabled_at,
       count(DISTINCT m.project_id)::int AS project_count,count(m.id)::int AS model_count,
@@ -170,14 +171,18 @@ async function workspaceConnectionAudit(client: PoolClient, workspace: string, a
 export async function shareCompanyConnection(pool: Pool, project: string, provider: ProviderId, connection: string) {
   await transaction(pool, async (client) => {
     const current = await lockProject(client, project);
-    const existing = await selectableConnection(client, current, provider, connection);
-    if (existing.auth_mode !== "api-key" || provider === "openai-chatgpt") throw new ConsoleNotFound();
-    const result = await client.query(`
-      INSERT INTO workspace_company_connections (workspace_id,connection_id,provider,name) VALUES ($1,$2,$3,$4)
-      ON CONFLICT DO NOTHING
-    `, [current.workspace_id, connection, provider, existing.name]);
-    if (result.rowCount) await workspaceConnectionAudit(client, current.workspace_id, "company_connection_shared", connection);
+    await shareProjectConnection(client, current, provider, connection);
   });
+}
+
+async function shareProjectConnection(client: PoolClient, project: ProjectSummary, provider: ProviderId, connection: string) {
+  const existing = await selectableConnection(client, project, provider, connection);
+  if (existing.auth_mode !== "api-key" || provider === "openai-chatgpt") throw new ConsoleNotFound();
+  const result = await client.query(`
+    INSERT INTO workspace_company_connections (workspace_id,connection_id,provider,name) VALUES ($1,$2,$3,$4)
+    ON CONFLICT DO NOTHING
+  `, [project.workspace_id, connection, provider, existing.name]);
+  if (result.rowCount) await workspaceConnectionAudit(client, project.workspace_id, "company_connection_shared", connection);
 }
 
 export async function renameCompanyConnection(pool: Pool, scope: { workspace: string } | { project: string }, connection: string, name: string) {
@@ -284,8 +289,8 @@ export async function readProviderSetup(pool: Pool, project: string, provider: P
       CASE WHEN m.id IS NULL THEN NULL WHEN m.byok_connection_id IS NOT NULL THEN 'byok' ELSE 'company' END AS payer,
       c.id IS NOT NULL AS connection_found, c.disabled_at
     FROM projects p
-    LEFT JOIN project_models m
-      ON m.project_id=p.id AND m.workspace_id=p.workspace_id AND m.provider=$2 AND m.is_default
+    LEFT JOIN effective_project_models m
+       ON m.effective_project_id=p.id AND m.workspace_id=p.workspace_id AND m.provider=$2 AND m.effective_is_default
     LEFT JOIN connections c
       ON c.id=coalesce(m.byok_connection_id,m.connection_id) AND c.workspace_id=p.workspace_id AND c.provider=m.provider
       AND ((m.byok_connection_id IS NULL AND c.payer='company' AND c.owner_project_id IS NULL)
@@ -305,20 +310,21 @@ export async function projectDetails(pool: Pool, id: string, usageFilter?: Usage
   if (!project) throw new ConsoleNotFound();
   const [routes, keys, spend, usage, auditTrail] = await Promise.all([
     pool.query<ConsoleRoute>(`
-      SELECT m.id,m.is_default,m.provider,m.capability,m.provider_model,coalesce(m.qualified_alias,m.alias) AS alias,
+      SELECT m.id,m.effective_is_default AS is_default,m.project_id IS NULL AS workspace_model,
+        m.provider,m.capability,m.provider_model,coalesce(m.qualified_alias,m.alias) AS alias,
         CASE WHEN m.qualified_alias IS NOT NULL THEN m.alias END AS legacy_alias,m.qualified_only,
         m.connection_id,m.byok_connection_id,c.disabled_at,
         m.price_version,m.input_rate,m.output_rate,m.cached_input_rate,m.context_limit,m.output_limit,m.unit_rate,m.routing_target,
         m.voice_id,m.voice_alias,m.max_text_length,m.max_units_per_byte,
         c.daily_request_limit,c.daily_unit_limit,used.daily_calls,used.daily_units,
         CASE WHEN m.capability='chat' THEN m.context_limit + 1::bigint ELSE 1 END::float8 AS minimum_unit_limit
-      FROM project_models m LEFT JOIN connections c ON c.id=m.byok_connection_id
+      FROM effective_project_models m LEFT JOIN connections c ON c.id=m.byok_connection_id
       CROSS JOIN LATERAL (
         SELECT count(*) AS daily_calls,coalesce(sum(reserved_units),0) AS daily_units FROM requests r
-        WHERE r.project_id=m.project_id AND r.provider=m.provider AND r.payer='byok' AND r.state<>'not_sent'
+        WHERE r.project_id=m.effective_project_id AND r.provider=m.provider AND r.payer='byok' AND r.state<>'not_sent'
           AND r.quota_day=(now() AT TIME ZONE 'UTC')::date
       ) used
-      WHERE m.project_id=$1 ORDER BY array_position(ARRAY['chat','image','speech'], m.capability),m.is_default DESC,m.alias
+      WHERE m.effective_project_id=$1 ORDER BY array_position(ARRAY['chat','image','speech'], m.capability),m.effective_is_default DESC,m.alias
     `, [id]),
     pool.query<{ id: string; created_at: Date; revoked_at: Date | null }>(
       "SELECT id,created_at,revoked_at FROM project_keys WHERE project_id=$1 ORDER BY created_at DESC,id LIMIT 50", [id],
@@ -376,6 +382,14 @@ export type CompanyModelForm = {
 );
 
 export async function saveCompanyModel(pool: Pool, projectId: string, key: Buffer | undefined, form: CompanyModelForm) {
+  return saveModel(pool, { project: projectId }, key, form);
+}
+
+export async function saveWorkspaceModel(pool: Pool, workspace: string, form: CompanyModelForm) {
+  return saveModel(pool, { workspace }, undefined, form);
+}
+
+async function saveModel(pool: Pool, scope: { project: string } | { workspace: string }, key: Buffer | undefined, form: CompanyModelForm) {
   if (form.providerKey && !key) throw new CompanyKeyUnavailable();
   const { provider, modelId, model } = form;
   const capability = providerCatalog[provider].capability;
@@ -385,26 +399,35 @@ export async function saveCompanyModel(pool: Pool, projectId: string, key: Buffe
     throw new RangeError("Invalid model routing");
   }
   await transaction(pool, async (client) => {
-    const project = await lockProject(client, projectId);
+    const project = "project" in scope ? await lockProject(client, scope.project) : null;
+    const projectId = project?.id ?? null;
+    const workspace = "workspace" in scope ? scope.workspace : project!.workspace_id;
+    if (!project) await lockWorkspace(client, workspace);
     const { rows: models } = await client.query<{ id: string; connection_id: string; is_default: boolean; alias: string; qualified_only: boolean }>(`
-      SELECT id,connection_id,is_default,alias,qualified_only FROM project_models WHERE project_id=$1 AND provider=$2
+      SELECT id,connection_id,is_default,alias,qualified_only FROM project_models
+      WHERE workspace_id=$1 AND project_id IS NOT DISTINCT FROM $2 AND provider=$3
       ORDER BY is_default DESC,id
-    `, [projectId, provider]);
+    `, [workspace, projectId, provider]);
     const existing = models.find(({ id }) => id === modelId);
     if (modelId && !existing) throw new ConsoleNotFound();
-    const qualifiedOnly = existing?.qualified_only ?? (chat !== null && form.alias === undefined);
+    const qualifiedOnly = existing?.qualified_only ?? (chat !== null && (!project || form.alias === undefined));
     const alias = form.alias ?? existing?.alias ?? (chat && qualifiedTextModelId(chat.provider, model));
     if (!alias) throw new RangeError("Missing model ID");
     const hasUpstreamId = !qualifiedOnly && provider !== "openai-chatgpt";
     const duplicate = await client.query(`
-      SELECT 1 FROM project_models WHERE project_id=$1 AND id IS DISTINCT FROM $2::uuid
+      SELECT 1 FROM project_models WHERE workspace_id=$6 AND project_id IS NOT DISTINCT FROM $1 AND id IS DISTINCT FROM $2::uuid
         AND (alias=$3 OR qualified_alias=$3 OR (provider<>'openai-chatgpt' AND NOT qualified_only AND provider_model=$3)
           OR ($5 AND (alias=$4 OR qualified_alias=$4 OR (provider<>'openai-chatgpt' AND NOT qualified_only AND provider_model=$4))))
-    `, [projectId, modelId, alias, model, hasUpstreamId]);
+    `, [projectId, modelId, alias, model, hasUpstreamId, workspace]);
     if (duplicate.rowCount) throw new ModelConflict();
 
     let connection = form.connectionId ?? existing?.connection_id ?? models[0]?.connection_id;
-    if (form.connectionId) {
+    if (!project) {
+      if (!connection || !(await client.query(`
+        SELECT 1 FROM workspace_company_connections w JOIN connections c ON c.id=w.connection_id
+        WHERE w.workspace_id=$1 AND w.connection_id=$2 AND w.provider=$3 AND c.disabled_at IS NULL AND c.auth_mode='api-key'
+      `, [workspace, connection, provider])).rowCount) throw new ConsoleNotFound();
+    } else if (form.connectionId) {
       await client.query(`
         INSERT INTO project_company_connections (workspace_id,project_id,connection_id,provider,name)
         SELECT w.workspace_id,$2,w.connection_id,w.provider,w.name FROM workspace_company_connections w
@@ -440,7 +463,8 @@ export async function saveCompanyModel(pool: Pool, projectId: string, key: Buffe
     const voice = "voiceId" in form ? form : null;
     const id = modelId ?? randomUUID();
     const hasDefault = existing ? true : Boolean((await client.query(
-      "SELECT 1 FROM project_models WHERE project_id=$1 AND capability=$2 AND is_default", [projectId, capability],
+      "SELECT 1 FROM project_models WHERE workspace_id=$1 AND project_id IS NOT DISTINCT FROM $2 AND capability=$3 AND is_default",
+      [workspace, projectId, capability],
     )).rowCount);
     await client.query(`
       INSERT INTO project_models (id,workspace_id,project_id,connection_id,alias,provider_model,price_version,is_default,
@@ -454,13 +478,76 @@ export async function saveCompanyModel(pool: Pool, projectId: string, key: Buffe
         voice_id=excluded.voice_id,voice_alias=excluded.voice_alias,max_text_length=excluded.max_text_length,routing_target=excluded.routing_target,
         max_units_per_byte=excluded.max_units_per_byte
     `, [
-      id, project.workspace_id, projectId, connection, alias, model, form.priceVersion,
+      id, workspace, projectId, connection, alias, model, form.priceVersion,
       provider === "openai-chatgpt" ? false : existing?.is_default ?? !hasDefault, capability, provider,
       chat?.inputRate, chat?.outputRate, chat?.cachedInputRate, chat?.contextLimit, chat?.outputLimit,
       "unitRate" in form ? form.unitRate : null, voice?.voiceId, voice?.voiceAlias, voice?.maxTextLength, voice?.maxUnitsPerByte,
       chat?.routingTarget ?? null, qualifiedOnly,
     ]);
-    await audit(client, projectId, "company_model_saved", id);
+    if (projectId) await audit(client, projectId, "company_model_saved", id);
+    else await workspaceConnectionAudit(client, workspace, "company_model_saved", id);
+  });
+}
+
+export async function listWorkspaceModels(pool: Pool, workspace: string) {
+  return (await pool.query<ConsoleRoute>(`
+    SELECT m.*,true AS workspace_model,c.disabled_at,NULL AS legacy_alias,NULL AS daily_request_limit,
+      NULL AS daily_unit_limit,'0' AS daily_calls,'0' AS daily_units,1 AS minimum_unit_limit
+    FROM project_models m JOIN connections c ON c.id=m.connection_id
+    WHERE m.workspace_id=$1 AND m.project_id IS NULL
+    ORDER BY m.capability,m.is_default DESC,m.alias
+  `, [workspace])).rows;
+}
+
+export async function publishWorkspaceModel(pool: Pool, projectId: string, modelId: string) {
+  await transaction(pool, async (client) => {
+    const project = await lockProject(client, projectId);
+    const { rows: [model] } = await client.query<{ provider: ProviderId; connection_id: string; alias: string; model: string; capability: string }>(`
+      SELECT provider,connection_id,coalesce(qualified_alias,alias) AS alias,provider_model AS model,capability FROM project_models
+      WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND byok_connection_id IS NULL
+    `, [project.workspace_id, projectId, modelId]);
+    if (!model) throw new ConsoleNotFound();
+    await shareProjectConnection(client, project, model.provider, model.connection_id);
+    if ((await client.query(`
+      SELECT 1 FROM project_models WHERE workspace_id=$1 AND project_id IS NULL
+        AND ($2=alias OR $2=qualified_alias OR (NOT qualified_only AND $2=provider_model)
+          OR ($3 AND (alias=$4 OR qualified_alias=$4 OR (NOT qualified_only AND provider_model=$4))))
+    `, [project.workspace_id, model.alias, model.capability !== "chat", model.model])).rowCount) throw new ModelConflict();
+    const id = randomUUID();
+    await client.query(`
+      INSERT INTO project_models (id,workspace_id,connection_id,alias,provider_model,price_version,is_default,
+        capability,provider,input_rate,output_rate,cached_input_rate,context_limit,output_limit,unit_rate,
+        voice_id,voice_alias,max_text_length,max_units_per_byte,routing_target,qualified_only)
+      SELECT $2,m.workspace_id,m.connection_id,$3,m.provider_model,m.price_version,
+        NOT EXISTS (
+          SELECT 1 FROM project_models w WHERE w.workspace_id=m.workspace_id AND w.project_id IS NULL
+            AND w.capability=m.capability AND w.is_default
+        ),m.capability,m.provider,m.input_rate,m.output_rate,m.cached_input_rate,m.context_limit,m.output_limit,m.unit_rate,
+        m.voice_id,m.voice_alias,m.max_text_length,m.max_units_per_byte,m.routing_target,m.capability='chat'
+      FROM project_models m WHERE m.id=$1
+    `, [modelId, id, model.alias]);
+    await workspaceConnectionAudit(client, project.workspace_id, "company_model_saved", id);
+  });
+}
+
+export async function editWorkspaceModel(pool: Pool, workspace: string, id: string,
+  operation: { remove: true; expectedDefault: boolean } | { remove: false }) {
+  await transaction(pool, async (client) => {
+    await lockWorkspace(client, workspace);
+    const { rows: [model] } = await client.query<{ capability: string; is_default: boolean }>(
+      "SELECT capability,is_default FROM project_models WHERE workspace_id=$1 AND project_id IS NULL AND id=$2", [workspace, id],
+    );
+    if (!model) throw new ConsoleNotFound();
+    if (operation.remove) {
+      if (model.is_default !== operation.expectedDefault) throw new StaleConnection();
+      await client.query("DELETE FROM project_models WHERE workspace_id=$1 AND project_id IS NULL AND id=$2", [workspace, id]);
+      await workspaceConnectionAudit(client, workspace, "company_model_deleted", id);
+    } else if (!model.is_default) {
+      await client.query("UPDATE project_models SET is_default=false WHERE workspace_id=$1 AND project_id IS NULL AND capability=$2 AND is_default",
+        [workspace, model.capability]);
+      await client.query("UPDATE project_models SET is_default=true WHERE workspace_id=$1 AND project_id IS NULL AND id=$2", [workspace, id]);
+      await workspaceConnectionAudit(client, workspace, "default_model_changed", id);
+    }
   });
 }
 

@@ -75,10 +75,10 @@ interface RouteRow {
 export async function findRoute(pool: Pool, auth: ProjectAuth, model?: string): Promise<Route | undefined> {
   const { rows: [row] } = await pool.query<RouteRow>(`
     SELECT m.*, c.id AS effective_id, c.credential, c.payer, c.auth_mode
-    FROM project_models m JOIN connections c
+     FROM effective_project_models m JOIN connections c
       ON (c.workspace_id, c.id, c.provider) = (m.workspace_id, coalesce(m.byok_connection_id, m.connection_id), m.provider)
-    WHERE m.workspace_id = $1 AND m.project_id = $2 AND m.capability = 'chat'
-      AND (CASE WHEN $3::text IS NULL THEN m.is_default
+     WHERE m.workspace_id = $1 AND m.effective_project_id = $2 AND m.capability = 'chat'
+       AND (CASE WHEN $3::text IS NULL THEN m.effective_is_default
         ELSE m.alias = $3 OR m.qualified_alias = $3
           OR (m.provider <> 'openai-chatgpt' AND NOT m.qualified_only AND m.provider_model = $3) END)
     ORDER BY (m.alias = $3 OR coalesce(m.qualified_alias = $3,false)) DESC NULLS LAST
@@ -111,11 +111,11 @@ export async function listModels(pool: Pool, auth: ProjectAuth, llmOnly = false)
     capability: string; provider: string; voice_alias: string | null; payer: string; available: boolean; qualified_only: boolean;
     qualified_alias: string | null;
   }>(`
-    SELECT m.alias, m.provider_model, m.is_default, m.capability, m.provider, m.voice_alias,m.qualified_only,m.qualified_alias,
+     SELECT m.alias, m.provider_model, m.effective_is_default AS is_default, m.capability, m.provider, m.voice_alias,m.qualified_only,m.qualified_alias,
            c.payer, c.disabled_at IS NULL AS available,
            EXTRACT(EPOCH FROM now())::integer AS created
-    FROM project_models m JOIN connections c ON c.id=coalesce(m.byok_connection_id,m.connection_id)
-    WHERE m.workspace_id = $1 AND m.project_id = $2 AND (NOT $3::boolean OR m.capability = 'chat')
+     FROM effective_project_models m JOIN connections c ON c.id=coalesce(m.byok_connection_id,m.connection_id)
+     WHERE m.workspace_id = $1 AND m.effective_project_id = $2 AND (NOT $3::boolean OR m.capability = 'chat')
     ORDER BY m.alias
   `, [auth.workspace_id, auth.project_id, llmOnly]);
   return rows;
@@ -198,8 +198,8 @@ export async function reserve(pool: Pool, auth: ProjectAuth, id: string, route: 
   await transaction(pool, async (client) => {
     const limits = await lockBudget(client, auth);
     const current = await client.query(`
-      SELECT 1 FROM project_models m JOIN connections c ON c.id=coalesce(m.byok_connection_id,m.connection_id)
-      WHERE m.workspace_id=$1 AND m.project_id=$2 AND m.id=$3 AND c.id=$4
+      SELECT 1 FROM effective_project_models m JOIN connections c ON c.id=coalesce(m.byok_connection_id,m.connection_id)
+      WHERE m.workspace_id=$1 AND m.effective_project_id=$2 AND m.id=$3 AND c.id=$4
         AND c.disabled_at IS NULL AND c.credential IS NOT NULL
         AND m.provider=$5 AND c.provider=$5 AND m.provider_model=$6 AND m.price_version=$7 AND m.input_rate=$8 AND m.output_rate=$9
         AND m.cached_input_rate IS NOT DISTINCT FROM $10::bigint AND m.context_limit=$11 AND m.output_limit=$12

@@ -1,13 +1,12 @@
-import { listCompanyConnections, listProjects, listWorkspaceConnections, listWorkspaces, projectDetails, ConsoleNotFound } from "@connector/api/console-store";
+import { listCompanyConnections, listProjects, listWorkspaceConnections, listWorkspaceModels, listWorkspaces, projectDetails, ConsoleNotFound } from "@connector/api/console-store";
 import { notFound, redirect } from "next/navigation";
 import { accessOnly, authenticated, canStoreCompany, configuredApiBase, db, environment, requireSession, validId, vault } from "../../../lib/server";
-import { isLocale, providers, url, workspaceConnectionsUrl } from "../../../lib/locale";
-import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash, WorkspaceConnections, WorkspaceList } from "../../../components/console";
+import { isLocale, url, workspaceConnectionsUrl } from "../../../lib/locale";
+import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash, WorkspaceList } from "../../../components/console";
 import type { Section } from "../../../lib/locale";
 import { readUsageFilter } from "../../../lib/usage";
 import { localOAuthPreview } from "../../../lib/origin";
 import { chatgptInventory } from "@connector/api/chatgpt-connections";
-import { isProviderId } from "@connector/api/provider-catalog";
 
 type Query = Record<string, string | string[] | undefined>;
 const one = (x: string | string[] | undefined) => typeof x === "string" ? x : undefined;
@@ -60,15 +59,14 @@ export default async function Page({ params, searchParams }: {
   }
   if (group === "workspaces" && id && validId(id) && view === "connections" && parts.length === 3) {
     if (!(await listWorkspaces(db())).includes(id)) notFound();
-    const workspaceProject = projects.find((project) => project.workspace_id === id);
     const provider = query.provider === "openai" && query.auth === "chatgpt" ? "openai-chatgpt" : one(query.provider);
-    if (workspaceProject) {
-      const target = url(locale, "providers", workspaceProject.id);
-      redirect(provider && isProviderId(provider) ? `${target}?type=${providers[provider].capability}&provider=${provider}` : target);
-    }
+    const [workspaceConnections, routes] = await Promise.all([listWorkspaceConnections(db(), id), listWorkspaceModels(db(), id)]);
     return <Shell locale={locale} active="providers" workspace={id} projects={projects}>
-      {flash}<WorkspaceConnections locale={locale} workspace={id} selected={provider} type={one(query.type)} allowChatgptPreview={localOAuthPreview()}
-        company={company} connections={await listWorkspaceConnections(db(), id)} />
+      {flash}<Routing locale={locale} workspace={id} projects={projects.filter((project) => project.workspace_id === id)}
+        routes={routes} selected={provider} type={one(query.type)} model={one(query.model)}
+        allowChatgptPreview={localOAuthPreview()} chatgpt={provider === "openai-chatgpt"}
+        planModels={[]} connection={one(query.connection)} byok={false} company={company} workspaceConnections={workspaceConnections}
+        connections={workspaceConnections.map((entry) => ({ ...entry, shared: false, workspace_available: true }))} />
     </Shell>;
   }
   if (group !== "projects" || !id || !validId(id) || parts.length > 3 ||
@@ -89,7 +87,8 @@ export default async function Page({ params, searchParams }: {
   return <Shell locale={locale} active={section} project={id} projects={projects}>
     {flash}
     {section === "overview" && <Overview locale={locale} data={details} />}
-    {section === "providers" && <Routing locale={locale} data={details} connections={connections} workspaceConnections={workspaceConnections} company={company} byok={byok}
+    {section === "providers" && <Routing locale={locale} routes={details.routes} workspace={details.project.workspace_id} project={id}
+      connections={connections} workspaceConnections={workspaceConnections} company={company} byok={byok}
       type={one(query.type)} selected={one(query.provider)} model={one(query.model)} chatgpt={chatgpt} allowChatgptPreview={allowChatgptPreview}
       connection={one(query.connection)} planModels={planModels} />}
     {section === "keys" && <Keys locale={locale} data={details} apiBase={configuredApiBase()} byok={byok} />}

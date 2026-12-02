@@ -46,7 +46,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 }
 
 try {
-  await pool.query("SELECT byok_connection_id FROM project_models LIMIT 0");
+  await pool.query("SELECT byok_connection_id FROM effective_project_models LIMIT 0");
   await pool.query("SELECT id FROM stored_responses LIMIT 0");
   await app.listen({ host, port: Number(process.env.PORT ?? "3000") });
   purge();

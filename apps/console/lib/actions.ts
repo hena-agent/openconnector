@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import {
   activateByok, changeConnection, CompanyKeyRequired, CompanyKeyUnavailable, ConsoleNotFound,
   createInitialWorkspace, createProject, DefaultByokLocked, deleteCompanyModel, issueProjectKey, ModelConflict, renameCompanyConnection, renameProject, revokeProjectKey,
-  saveCompanyConnection, saveCompanyModel, saveWorkspaceConnection, selectDefaultModel, shareCompanyConnection,
+  editWorkspaceModel, publishWorkspaceModel, saveCompanyConnection, saveCompanyModel, saveWorkspaceConnection, saveWorkspaceModel, selectDefaultModel, shareCompanyConnection,
   SharedCompanyConnection, StaleConnection, updateBudget, VaultUnavailable, type CompanyModelForm,
 } from "@connector/api/console-store";
 import { usdMicros } from "@connector/api/money";
@@ -273,6 +273,44 @@ export async function editWorkspaceConnection(locale: Locale, workspace: string,
     outcome.set("notice", operation === "add" ? "connection-created" : operation === "rotate" ? "connection-rotated" : "saved");
   } catch (error) { outcome.set("error", reason(error)); }
   redirect(`${target}?${outcome}${project ? "#company-connections" : ""}`);
+}
+
+export async function changeWorkspaceModel(locale: Locale, workspace: string, operation: "save" | "default" | "delete", form: FormData) {
+  await requireSession(localeOf(locale));
+  const w = id(workspace);
+  const kind = provider(field(form, "provider"));
+  const target = workspaceConnectionsUrl(locale, w);
+  const outcome = new URLSearchParams({ type: providerCatalog[kind].capability, provider: kind });
+  try {
+    if (operation === "save") {
+      const model = modelForm(form);
+      const alias = providerCatalog[kind].capability === "chat" && form.has("alias") ? field(form, "alias") : undefined;
+      if (alias && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(alias)) throw new Invalid();
+      await saveWorkspaceModel(db(), w, alias ? { ...model, alias } : model);
+    }
+    else if (operation === "default") await editWorkspaceModel(db(), w, id(field(form, "model_id")), { remove: false });
+    else if (operation === "delete") {
+      const expected = field(form, "is_default");
+      if (expected !== "yes" && expected !== "no") throw new Invalid();
+      await editWorkspaceModel(db(), w, id(field(form, "model_id")), { remove: true, expectedDefault: expected === "yes" });
+    } else throw new Invalid();
+    revalidatePath(`/${locale}`, "layout");
+    outcome.set("notice", operation === "delete" ? "model-deleted" : "saved");
+  } catch (error) { outcome.set("error", reason(error)); }
+  redirect(`${target}?${outcome}`);
+}
+
+export async function useProjectModelInWorkspace(locale: Locale, project: string, form: FormData) {
+  await requireSession(localeOf(locale));
+  const p = id(project);
+  const kind = provider(field(form, "provider"));
+  const outcome = new URLSearchParams({ type: providerCatalog[kind].capability, provider: kind });
+  try {
+    await publishWorkspaceModel(db(), p, id(field(form, "model_id")));
+    revalidatePath(`/${locale}`, "layout");
+    outcome.set("notice", "model-published");
+  } catch (error) { outcome.set("error", reason(error)); }
+  redirect(`${url(locale, "providers", p)}?${outcome}`);
 }
 
 export async function shareConnection(locale: Locale, project: string, selected: string, form: FormData) {
