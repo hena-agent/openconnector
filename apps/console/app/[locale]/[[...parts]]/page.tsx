@@ -6,7 +6,7 @@ import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Fl
 import type { Section } from "../../../lib/locale";
 import { readUsageFilter } from "../../../lib/usage";
 import { localOAuthPreview } from "../../../lib/origin";
-import { chatgptInventory } from "@connector/api/chatgpt-connections";
+import { chatgptInventory, chatgptWorkspaceInventory } from "@connector/api/chatgpt-connections";
 
 type Query = Record<string, string | string[] | undefined>;
 const one = (x: string | string[] | undefined) => typeof x === "string" ? x : undefined;
@@ -60,12 +60,15 @@ export default async function Page({ params, searchParams }: {
   if (group === "workspaces" && id && validId(id) && view === "connections" && parts.length === 3) {
     if (!(await listWorkspaces(db())).includes(id)) notFound();
     const provider = query.provider === "openai" && query.auth === "chatgpt" ? "openai-chatgpt" : one(query.provider);
-    const [workspaceConnections, routes] = await Promise.all([listWorkspaceConnections(db(), id), listWorkspaceModels(db(), id)]);
+    const [workspaceConnections, routes, planModels] = await Promise.all([
+      listWorkspaceConnections(db(), id), listWorkspaceModels(db(), id),
+      provider === "openai-chatgpt" ? chatgptWorkspaceInventory(db(), id).catch(() => []) : Promise.resolve([]),
+    ]);
     return <Shell locale={locale} active="providers" workspace={id} projects={projects}>
       {flash}<Routing locale={locale} workspace={id} projects={projects.filter((project) => project.workspace_id === id)}
         routes={routes} selected={provider} type={one(query.type)} model={one(query.model)}
         allowChatgpt localChatgpt={localOAuthPreview()} chatgpt={provider === "openai-chatgpt"}
-        planModels={[]} connection={one(query.connection)} byok={false} company={company} workspaceConnections={workspaceConnections}
+        planModels={planModels} connection={one(query.connection)} byok={false} company={company} workspaceConnections={workspaceConnections}
         connections={workspaceConnections.map((entry) => ({ ...entry, shared: false, workspace_available: true }))} />
     </Shell>;
   }

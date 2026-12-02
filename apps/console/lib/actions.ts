@@ -14,8 +14,8 @@ import { isProviderId, providerCatalog, validModelRouting, validProviderApiKey, 
 import { verifyProviderApiKey } from "@connector/api/verify-api-key";
 import { isLocale, url, workspaceConnectionsUrl, type Locale, type Section } from "./locale";
 import { activeSessionId, adminKey, companyKey, db, endSession, requireSession, signIn, validId, vault } from "./server";
-import { DeviceLoginUnavailable, pollChatgptDevice, startChatgpt, startChatgptDevice } from "./chatgpt";
-import { disconnectChatgpt } from "@connector/api/chatgpt-connections";
+import { DeviceLoginUnavailable, pollChatgptDevice, startChatgpt, startChatgptDevice, startWorkspaceChatgptDevice } from "./chatgpt";
+import { disconnectChatgpt, disconnectWorkspaceChatgpt } from "@connector/api/chatgpt-connections";
 
 function localeOf(locale: Locale) { if (!isLocale(locale)) throw new Error("Invalid locale"); return locale; }
 class Invalid extends Error {}
@@ -139,6 +139,20 @@ export async function beginChatgptDevice(locale: Locale, project: string, form: 
   }
 }
 
+export async function beginWorkspaceChatgptDevice(locale: Locale, workspace: string, form: FormData): Promise<DeviceStart> {
+  const admin = await adminKey();
+  if (!admin) return { status: "unavailable" };
+  try {
+    localeOf(locale);
+    const connection = form.has("connection_id") ? id(field(form, "connection_id")) : undefined;
+    if (!connection && field(form, "accept_policy") !== "yes") throw new Invalid();
+    const ready = await startWorkspaceChatgptDevice(id(workspace), locale, admin, connection, connectionName("ChatGPT", form));
+    return { status: "ready", ...ready };
+  } catch (error) {
+    return { status: error instanceof DeviceLoginUnavailable ? "unavailable" : "failed" };
+  }
+}
+
 export async function checkChatgptDevice(attempt: string) {
   if (!(await adminKey()) || !/^[A-Za-z0-9_-]{43}$/.test(attempt)) return { status: "expired" as const };
   return pollChatgptDevice(attempt);
@@ -153,6 +167,21 @@ export async function removeChatgptSession(locale: Locale, project: string, form
     const key = companyKey();
     if (!key) throw new CompanyKeyUnavailable();
     const confirmed = await disconnectChatgpt(db(), key, p, id(field(form, "connection_id")));
+    outcome = confirmed === false ? "notice=chatgpt-revocation-unconfirmed" : "notice=chatgpt-disconnected";
+  } catch { outcome = "error=chatgpt-failed"; }
+  revalidatePath(path);
+  redirect(`${path}?type=chat&provider=openai&auth=chatgpt&${outcome}#company-connections`);
+}
+
+export async function removeWorkspaceChatgptSession(locale: Locale, workspace: string, form: FormData) {
+  await requireSession(localeOf(locale));
+  const w = id(workspace);
+  const path = workspaceConnectionsUrl(locale, w);
+  let outcome: string;
+  try {
+    const key = companyKey();
+    if (!key) throw new CompanyKeyUnavailable();
+    const confirmed = await disconnectWorkspaceChatgpt(db(), key, w, id(field(form, "connection_id")));
     outcome = confirmed === false ? "notice=chatgpt-revocation-unconfirmed" : "notice=chatgpt-disconnected";
   } catch { outcome = "error=chatgpt-failed"; }
   revalidatePath(path);

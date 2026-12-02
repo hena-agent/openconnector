@@ -158,7 +158,7 @@ export async function listWorkspaceConnections(pool: Pool, workspace: string) {
     FROM workspace_company_connections w JOIN connections c ON c.id=w.connection_id
     LEFT JOIN project_models m ON (m.workspace_id,m.connection_id,m.provider)=(w.workspace_id,w.connection_id,w.provider)
     LEFT JOIN projects p ON (p.workspace_id,p.id)=(m.workspace_id,m.project_id)
-    WHERE w.workspace_id=$1 AND c.disabled_at IS NULL
+    WHERE w.workspace_id=$1 AND (c.disabled_at IS NULL OR c.provider='openai-chatgpt')
     GROUP BY w.connection_id,w.provider,w.name,c.id
     ORDER BY w.name,w.connection_id
   `, [workspace])).rows;
@@ -425,19 +425,32 @@ async function saveModel(pool: Pool, scope: { project: string } | { workspace: s
     if (!project) {
       if (!connection || !(await client.query(`
         SELECT 1 FROM workspace_company_connections w JOIN connections c ON c.id=w.connection_id
-        WHERE w.workspace_id=$1 AND w.connection_id=$2 AND w.provider=$3 AND c.disabled_at IS NULL AND c.auth_mode='api-key'
-      `, [workspace, connection, provider])).rowCount) throw new ConsoleNotFound();
+        WHERE w.workspace_id=$1 AND w.connection_id=$2 AND w.provider=$3 AND c.disabled_at IS NULL
+          AND (c.auth_mode='api-key' OR (c.auth_mode='chatgpt-oauth' AND c.provider='openai-chatgpt' AND $4=ANY(c.oauth_models)))
+      `, [workspace, connection, provider, model])).rowCount) throw new ConsoleNotFound();
     } else if (form.connectionId) {
-      await client.query(`
-        INSERT INTO project_company_connections (workspace_id,project_id,connection_id,provider,name)
-        SELECT w.workspace_id,$2,w.connection_id,w.provider,w.name FROM workspace_company_connections w
-        JOIN connections c ON c.id=w.connection_id AND c.disabled_at IS NULL AND c.auth_mode='api-key'
-        WHERE w.workspace_id=$1 AND w.connection_id=$3 AND w.provider=$4 ON CONFLICT DO NOTHING
-      `, [project.workspace_id, projectId, form.connectionId, provider]);
-      await selectableConnection(client, project, provider, form.connectionId);
-      if (provider === "openai-chatgpt" && !(await client.query(
-        "SELECT 1 FROM connections WHERE id=$1 AND $2=ANY(oauth_models)", [form.connectionId, model],
-      )).rowCount) throw new RangeError("Model is not listed for this ChatGPT connection");
+      if (provider === "openai-chatgpt") {
+        if (!(await client.query(`
+          SELECT 1 FROM connections c
+          WHERE c.id=$1 AND c.workspace_id=$2 AND c.provider='openai-chatgpt' AND c.disabled_at IS NULL
+            AND $3=ANY(c.oauth_models) AND (
+              EXISTS (SELECT 1 FROM project_company_connections a
+                WHERE a.workspace_id=$2 AND a.project_id=$4 AND a.connection_id=c.id)
+              OR EXISTS (SELECT 1 FROM workspace_company_connections w
+                WHERE w.workspace_id=$2 AND w.connection_id=c.id)
+            )
+        `, [form.connectionId, project.workspace_id, model, projectId])).rowCount) {
+          throw new RangeError("Model is not listed for this ChatGPT connection");
+        }
+      } else {
+        await client.query(`
+          INSERT INTO project_company_connections (workspace_id,project_id,connection_id,provider,name)
+          SELECT w.workspace_id,$2,w.connection_id,w.provider,w.name FROM workspace_company_connections w
+          JOIN connections c ON c.id=w.connection_id AND c.disabled_at IS NULL AND c.auth_mode='api-key'
+          WHERE w.workspace_id=$1 AND w.connection_id=$3 AND w.provider=$4 ON CONFLICT DO NOTHING
+        `, [project.workspace_id, projectId, form.connectionId, provider]);
+        await selectableConnection(client, project, provider, form.connectionId);
+      }
     } else if (form.providerKey && key) {
       // Legacy Fastify setup flow, not used by the Next.js model form.
       connection = await insertCompanyConnection(client, {
@@ -534,19 +547,22 @@ export async function editWorkspaceModel(pool: Pool, workspace: string, id: stri
   operation: { remove: true; expectedDefault: boolean } | { remove: false }) {
   await transaction(pool, async (client) => {
     await lockWorkspace(client, workspace);
-    const { rows: [model] } = await client.query<{ capability: string; is_default: boolean }>(
-      "SELECT capability,is_default FROM project_models WHERE workspace_id=$1 AND project_id IS NULL AND id=$2", [workspace, id],
+    const { rows: [model] } = await client.query<{ capability: string; is_default: boolean; provider: string }>(
+      "SELECT capability,is_default,provider FROM project_models WHERE workspace_id=$1 AND project_id IS NULL AND id=$2", [workspace, id],
     );
     if (!model) throw new ConsoleNotFound();
     if (operation.remove) {
       if (model.is_default !== operation.expectedDefault) throw new StaleConnection();
       await client.query("DELETE FROM project_models WHERE workspace_id=$1 AND project_id IS NULL AND id=$2", [workspace, id]);
       await workspaceConnectionAudit(client, workspace, "company_model_deleted", id);
-    } else if (!model.is_default) {
-      await client.query("UPDATE project_models SET is_default=false WHERE workspace_id=$1 AND project_id IS NULL AND capability=$2 AND is_default",
-        [workspace, model.capability]);
-      await client.query("UPDATE project_models SET is_default=true WHERE workspace_id=$1 AND project_id IS NULL AND id=$2", [workspace, id]);
-      await workspaceConnectionAudit(client, workspace, "default_model_changed", id);
+    } else {
+      if (model.provider === "openai-chatgpt") throw new RangeError("ChatGPT OAuth requires an explicit model");
+      if (!model.is_default) {
+        await client.query("UPDATE project_models SET is_default=false WHERE workspace_id=$1 AND project_id IS NULL AND capability=$2 AND is_default",
+          [workspace, model.capability]);
+        await client.query("UPDATE project_models SET is_default=true WHERE workspace_id=$1 AND project_id IS NULL AND id=$2", [workspace, id]);
+        await workspaceConnectionAudit(client, workspace, "default_model_changed", id);
+      }
     }
   });
 }

@@ -1,15 +1,16 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
 import { authorization, clientIdPattern, deviceClientId, exchangeChatgptCode, exchangeDeviceCode, pollDeviceCode, requestDeviceCode } from "@connector/api/chatgpt-auth";
-import { chatgptHost, chatgptRegistration, saveChatgptConnection } from "@connector/api/chatgpt-connections";
+import { chatgptHost, chatgptRegistration, chatgptWorkspaceRegistration, saveChatgptConnection, saveWorkspaceChatgptConnection } from "@connector/api/chatgpt-connections";
 import { adminKeyActive, companyKey, db, sessionIsActive } from "./server";
-import { url, type Locale } from "./locale";
+import { url, workspaceConnectionsUrl, type Locale } from "./locale";
 import { localAdminOrigin, localCallbackHost, localOAuthPreview } from "./origin";
 
 type Attempt = { project: string; locale: Locale; adminSession: string; hostId: string; callback: string;
   verifier: string; nonce: string; expiresAt: number; name: string;
   previous?: Awaited<ReturnType<typeof chatgptRegistration>> & { id: string } };
-type DeviceAttempt = { project: string; locale: Locale; adminSession: string; hostId: string; clientId: string;
+type DeviceScope = { project: string } | { workspace: string };
+type DeviceAttempt = { scope: DeviceScope; locale: Locale; adminSession: string; hostId: string; clientId: string;
   deviceAuthId: string; userCode: string; interval: number; expiresAt: number; name: string; busy?: boolean;
   previous?: Awaited<ReturnType<typeof chatgptRegistration>> & { id: string } };
 const globalState = globalThis as typeof globalThis & {
@@ -72,28 +73,46 @@ export async function finishChatgpt(params: URLSearchParams) {
   }
 }
 
-export async function startChatgptDevice(project: string, locale: Locale, adminSession: string,
+async function startDevice(scope: DeviceScope, locale: Locale, adminSession: string,
   connection: string | undefined, name: string) {
   const key = companyKey();
-  if (!key || !(await adminKeyActive(adminSession)) ||
-      !(await db().query("SELECT 1 FROM projects WHERE id=$1", [project])).rowCount) throw new DeviceLoginUnavailable();
+  if (!key || !(await adminKeyActive(adminSession))) throw new DeviceLoginUnavailable();
+  const exists = "project" in scope
+    ? await db().query("SELECT 1 FROM projects WHERE id=$1", [scope.project])
+    : await db().query("SELECT 1 FROM workspaces WHERE id=$1", [scope.workspace]);
+  if (!exists.rowCount) throw new DeviceLoginUnavailable();
   const hostId = await chatgptHost(db());
-  const previous = connection ? { ...await chatgptRegistration(db(), key, project, connection), id: connection } : undefined;
+  const previous = connection ? {
+    ...("project" in scope
+      ? await chatgptRegistration(db(), key, scope.project, connection)
+      : await chatgptWorkspaceRegistration(db(), key, scope.workspace, connection)),
+    id: connection,
+  } : undefined;
   if (previous && previous.hostId !== hostId) throw new DeviceLoginUnavailable();
   const challenge = await requestDeviceCode(deviceClientId);
   const now = Date.now();
   for (const [id, pending] of deviceAttempts) {
-    if (pending.expiresAt <= now || pending.adminSession === adminSession && pending.project === project ||
+    const same = "project" in pending.scope && "project" in scope ? pending.scope.project === scope.project
+      : "workspace" in pending.scope && "workspace" in scope ? pending.scope.workspace === scope.workspace : false;
+    if (pending.expiresAt <= now || pending.adminSession === adminSession && same ||
         !(await adminKeyActive(pending.adminSession))) deviceAttempts.delete(id);
   }
   if (deviceAttempts.size >= 32) throw new DeviceLoginUnavailable();
   const expiresAt = now + deviceLifetime;
   const id = randomBytes(32).toString("base64url");
-  deviceAttempts.set(id, { project, locale, adminSession, hostId, clientId: deviceClientId, name, expiresAt, previous,
+  deviceAttempts.set(id, { scope, locale, adminSession, hostId, clientId: deviceClientId, name, expiresAt, previous,
     deviceAuthId: challenge.deviceAuthId, userCode: challenge.userCode, interval: challenge.interval });
   return { id, verificationUrl: challenge.verificationUrl, userCode: challenge.userCode,
     interval: challenge.interval, expiresAt };
 }
+
+export const startChatgptDevice = (project: string, locale: Locale, adminSession: string,
+  connection: string | undefined, name: string) =>
+  startDevice({ project }, locale, adminSession, connection, name);
+
+export const startWorkspaceChatgptDevice = (workspace: string, locale: Locale, adminSession: string,
+  connection: string | undefined, name: string) =>
+  startDevice({ workspace }, locale, adminSession, connection, name);
 
 export async function pollChatgptDevice(id: string): Promise<DevicePoll> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(id)) return { status: "expired" };
@@ -113,9 +132,14 @@ export async function pollChatgptDevice(id: string): Promise<DevicePoll> {
     if (!key) throw new Error();
     const session = await exchangeDeviceCode({ grant, clientId: attempt.clientId, hostId: attempt.hostId, previous: attempt.previous });
     if (!(await adminKeyActive(attempt.adminSession))) { deviceAttempts.delete(id); return { status: "expired" }; }
-    const connection = await saveChatgptConnection(db(), key, attempt.project, attempt.name, session, attempt.previous, true);
+    const connection = "project" in attempt.scope
+      ? await saveChatgptConnection(db(), key, attempt.scope.project, attempt.name, session, attempt.previous, true)
+      : await saveWorkspaceChatgptConnection(db(), key, attempt.scope.workspace, attempt.name, session, attempt.previous, true);
     deviceAttempts.delete(id);
-    return { status: "connected", href: `${url(attempt.locale, "providers", attempt.project)}` +
+    const base = "project" in attempt.scope
+      ? url(attempt.locale, "providers", attempt.scope.project)
+      : workspaceConnectionsUrl(attempt.locale, attempt.scope.workspace);
+    return { status: "connected", href: `${base}` +
       `?type=chat&provider=openai&auth=chatgpt&notice=chatgpt-connected&connection=${connection}` };
   } catch {
     deviceAttempts.delete(id);

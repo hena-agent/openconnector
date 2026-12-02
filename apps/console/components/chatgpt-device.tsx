@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState, useTransition } from "react";
-import { beginChatgptDevice, checkChatgptDevice, type DeviceStart } from "../lib/actions";
+import { beginChatgptDevice, beginWorkspaceChatgptDevice, checkChatgptDevice, type DeviceStart } from "../lib/actions";
 import { words, type Locale } from "../lib/locale";
 
 type Challenge = Extract<DeviceStart, { status: "ready" }>;
@@ -9,8 +9,8 @@ type Failure = "unavailable" | "failed" | "expired";
 
 const wait = (seconds: number) => Math.max(seconds, 3) * 1000;
 
-export function ChatGPTDeviceLogin({ locale, project, connection, requirePolicy }: {
-  locale: Locale; project: string; connection?: string; requirePolicy?: boolean;
+export function ChatGPTDeviceLogin({ locale, project, workspace, connection, requirePolicy }: {
+  locale: Locale; project?: string; workspace?: string; connection?: string; requirePolicy?: boolean;
 }) {
   const t = words(locale);
   const id = useId();
@@ -50,7 +50,9 @@ export function ChatGPTDeviceLogin({ locale, project, connection, requirePolicy 
     const form = new FormData(event.currentTarget);
     setFailure(null);
     startTransition(async () => {
-      const result = await beginChatgptDevice(locale, project, form);
+      const result = workspace
+        ? await beginWorkspaceChatgptDevice(locale, workspace, form)
+        : await beginChatgptDevice(locale, project!, form);
       if (result.status === "ready") setChallenge(result);
       else setFailure(result.status);
     });
@@ -66,7 +68,8 @@ export function ChatGPTDeviceLogin({ locale, project, connection, requirePolicy 
       <label htmlFor={`${id}-name`}>{t("기기 코드 연결 이름 (선택)", "Device sign-in name (optional)")}
         <input id={`${id}-name`} name="name" autoComplete="off" /></label>
       {requirePolicy && <label className="check"><input type="checkbox" name="accept_policy" value="yes" required />
-        {t("이 프로젝트에서 ChatGPT 플랜 한도를 사용합니다.", "Use this ChatGPT plan’s limits for this project.")}</label>}
+        {workspace ? t("이 워크스페이스에서 ChatGPT 플랜 한도를 사용합니다.", "Use this ChatGPT plan’s limits for this workspace.")
+          : t("이 프로젝트에서 ChatGPT 플랜 한도를 사용합니다.", "Use this ChatGPT plan’s limits for this project.")}</label>}
     </>}
     <button className="primary" disabled={pending} aria-busy={pending}>
       {pending ? t("코드 요청 중…", "Requesting code…") : t("기기 코드 받기", "Get a device code")}</button>
