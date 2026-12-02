@@ -19,18 +19,20 @@ test("connects ChatGPT, saves a model, and manages the same connection from Open
   expect(bad.status()).toBe(400);
   let callback: URL | undefined;
   let reconnect = false;
+  let accountClient = "oaiapp_browser_fixture";
   await page.route("https://auth.openai.com/api/accounts/authorize?*", async (route) => {
     const query = new URL(route.request().url()).searchParams;
-    expect(query.get("client_id")).toBe(reconnect ? "oaiapp_browser_fixture" : "dynamic_agent_client");
+    expect(query.get("client_id")).toBe(reconnect ? accountClient : "dynamic_agent_client");
     expect(query.get("agent_name_hint")).toBe(reconnect ? null : "OpenConnector");
     expect(query.get("code_challenge_method")).toBe("S256");
     expect(query.get("redirect_uri")).toBe(`${loopback.origin}/auth/callback`);
     callback = new URL(query.get("redirect_uri")!);
     callback.search = new URLSearchParams({ state: query.get("state")!, code: query.get("nonce")!,
-      ...(reconnect ? {} : { client_id: "oaiapp_browser_fixture" }) }).toString();
+      ...(reconnect ? {} : { client_id: accountClient }) }).toString();
     await route.fulfill({ status: 302, headers: { location: callback.href } });
   });
   await page.getByRole("checkbox", { name: "Use this ChatGPT plan’s limits for this project." }).check();
+  await page.getByLabel("Connection name (optional)").fill("ChatGPT team account");
   await page.getByRole("button", { name: "Continue with ChatGPT" }).click();
   await expect(page.getByRole("status").getByText(/ChatGPT connected/)).toBeVisible();
   await expect(page).toHaveURL(/provider=openai&auth=chatgpt/);
@@ -75,7 +77,20 @@ test("connects ChatGPT, saves a model, and manages the same connection from Open
   await expect(page.getByRole("status").filter({ hasText: "Model removed." })).toBeVisible();
   await expect(model).toHaveCount(0);
   await expect(connections.getByText("Connected", { exact: true })).toBeVisible();
+  const account = connections.getByRole("listitem").filter({ hasText: "ChatGPT team account" });
+  await account.getByText("Rename", { exact: true }).click();
+  await account.getByLabel("Connection name", { exact: true }).fill("ChatGPT production account");
+  await account.getByRole("button", { name: "Save name" }).click();
+  await expect(connections.getByText("ChatGPT production account", { exact: true })).toBeVisible();
+  reconnect = false;
+  accountClient = "oaiapp_browser_secondary";
+  await page.getByRole("checkbox", { name: "Use this ChatGPT plan’s limits for this project." }).check();
+  await page.getByRole("button", { name: "Continue with ChatGPT" }).click();
+  await expect(connections.getByText(/^ChatGPT · [a-f0-9]{8}$/)).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("connection")).not.toBe(connectionId);
+  await expect(connections.getByText("ChatGPT production account", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-fixture-secondary-account");
   expect(await page.content()).not.toContain("browser-secret");
   await page.getByRole("navigation", { name: "OpenAI authentication" }).getByRole("link", { name: "OpenAI API key" }).click();
-  await expect(page.getByLabel("OpenAI API key", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Manage workspace connections" })).toBeVisible();
 });

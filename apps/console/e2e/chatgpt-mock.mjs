@@ -18,15 +18,21 @@ globalThis.fetch = async function (input, init) {
     if (url.href === "https://auth.openai.com/api/accounts/oauth/token") {
       const body = await new Request(url, init).formData();
       const nonce = body.get("code");
-      if (body.get("grant_type") !== "authorization_code" || body.get("client_id") !== "oaiapp_browser_fixture" ||
+      const clientId = body.get("client_id");
+      const secondary = clientId === "oaiapp_browser_secondary";
+      if (body.get("grant_type") !== "authorization_code" || (!secondary && clientId !== "oaiapp_browser_fixture") ||
           typeof nonce !== "string" || !/^[\w-]{43}$/.test(nonce)) return new Response(null, { status: 400 });
       const content = `${encode({ alg: "RS256", kid: jwk.kid })}.${encode({
-        iss: "https://auth.openai.com", aud: body.get("client_id"), sub: "browser-oauth-identity",
+        iss: "https://auth.openai.com", aud: clientId, sub: secondary ? "secondary-oauth-identity" : "browser-oauth-identity",
         exp: Math.floor(Date.now() / 1000) + 3600, nonce,
       })}`;
-      return Response.json({ token_type: "Bearer", access_token: "browser-secret-access", refresh_token: "browser-secret-refresh",
+      return Response.json({ token_type: "Bearer", access_token: secondary ? "browser-secret-secondary" : "browser-secret-access",
+        refresh_token: "browser-secret-refresh",
         id_token: `${content}.${sign("sha256", Buffer.from(content), privateKey).toString("base64url")}`,
         expires_in: 3600, scope: "openid resource.invoke offline_access chatgpt.tokens.use.direct" });
+    }
+    if (url.href === "https://api.openai.com/v1/models" && new Headers(init?.headers).get("authorization") === "Bearer browser-secret-secondary") {
+      return Response.json({ models: [{ slug: "gpt-fixture-secondary-account", visibility: "list" }] });
     }
     if (url.href === "https://api.openai.com/v1/models" && new Headers(init?.headers).get("authorization") === "Bearer browser-secret-access") {
       return Response.json({ models: [

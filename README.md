@@ -36,7 +36,7 @@ pnpm dev
 - API: `http://127.0.0.1:3000` · [OpenAPI 명세](http://127.0.0.1:3000/openapi.json)
 - 콘솔: `http://connector.localhost:3040` · `.env.admin`의 `CONNECTOR_ADMIN_TOKEN`으로 로그인
 
-콘솔과 API는 공급자 키 없이 켜집니다. Next.js 운영 콘솔에서 **프로젝트 만들기 → 공급자 및 모델에서 공급자 연결 추가 → 저장된 연결을 선택해 모델 저장 → 프로젝트 API 키 발급** 순서로 설정할 수 있습니다. 같은 연결을 여러 모델에서 재사용할 수 있습니다. 상단에서 한국어·영어를 전환하고, 환경 설정에서 API 주소와 서비스 상태를 확인할 수 있습니다. **이 경로에는 KMS·Cloudflare·BYOK 설정이 필요하지 않습니다.**
+콘솔과 API는 공급자 키 없이 켜집니다. Next.js 운영 콘솔에서 **프로젝트 만들기 → 워크스페이스 연결에서 회사 키 등록 → 프로젝트의 공급자 및 모델에서 연결을 선택해 모델 저장 → 프로젝트 API 키 발급** 순서로 설정할 수 있습니다. 같은 워크스페이스의 여러 프로젝트가 회사 연결을 재사용할 수 있고, 모델과 예산은 각 프로젝트에서 관리합니다. 기존 프로젝트 키 연결은 그대로 작동하며, 프로젝트의 공급자 연결 목록에서 **워크스페이스에서 사용 가능으로 전환**을 선택하면 다른 프로젝트도 쓸 수 있습니다. 상단에서 한국어·영어를 전환하고, 환경 설정에서 API 주소와 서비스 상태를 확인할 수 있습니다. **이 로컬 경로에는 KMS·Cloudflare·BYOK 설정이 필요하지 않습니다.**
 
 OpenRouter는 **공급자 및 모델 → 텍스트 → OpenRouter**에서 추가합니다. OpenRouter에서 발급받은 API 키, 모델 ID, 모델 페이지의 공급자 엔드포인트 슬러그가 필요합니다. [지원 범위와 예산 설정](docs/provider-architecture.md#openrouter)을 먼저 확인하세요.
 
@@ -46,7 +46,7 @@ Anthropic과 Gemini도 **텍스트**에서 연결합니다. 두 공급자 모두
 
 **DeepSeek**, **Groq**, **Cerebras**는 각 공급자의 API 키로 직접 연결합니다. **Google Vertex AI**는 Gemini API 키 연결과 별개로 [서버의 Google Cloud 워크로드 프로필](docs/opencode-provider-parity.md#google-vertex-ai)을 사용합니다. [지원 모델 및 OpenCode V2 대조](docs/opencode-provider-parity.md)를 참고하세요.
 
-OpenAI API 키와 별도로 **[ChatGPT OAuth 로컬 프리뷰](docs/openai-chatgpt-oauth.md)**를 사용할 수 있습니다. 명시적으로 허용한 프로젝트의 Responses 스트리밍에만 적용되며 API 키 결제로 자동 전환하지 않습니다.
+OpenAI API 키와 별도로 **[ChatGPT OAuth 로컬 프리뷰](docs/openai-chatgpt-oauth.md)**를 사용할 수 있습니다. 계정을 여러 개 등록해 연결마다 이름을 붙이고 나중에 변경할 수 있습니다. ChatGPT OAuth와 서버의 프로젝트별 워크로드 ID(OAuth)는 등록한 프로젝트에서만 사용합니다. ChatGPT OAuth는 명시적으로 허용한 프로젝트의 Responses 스트리밍에만 적용되며 API 키 결제로 자동 전환하지 않습니다.
 
 텍스트 모델의 대표 호출 ID는 `openai/gpt-6.2-sol`, `google/gemini-2.5-flash-lite`처럼 `공급자/모델`입니다. 기존 설정에도 충돌하지 않는 경우 대표 ID가 추가됩니다. 기존 호출 ID는 계속 같은 연결을 사용합니다. OpenAI API 키와 ChatGPT OAuth는 같은 `openai/` 이름을 사용하며, 하나의 ID는 한 연결에만 속합니다.
 

@@ -4,7 +4,7 @@ import type { AuthMode, ProviderId } from "./providers/catalog.js";
 import { encryptCredential } from "./secrets.js";
 
 export async function insertCompanyConnection(client: PoolClient, input: {
-  workspaceId: string; projectId: string; provider: ProviderId; name: string; key: Buffer; credential: string; authMode?: AuthMode;
+  workspaceId: string; projectId: string | null; provider: ProviderId; name: string; key: Buffer; credential: string; authMode?: AuthMode;
   oauthModels?: string[];
   apiKeyVerified?: boolean;
 }) {
@@ -21,8 +21,14 @@ export async function insertCompanyConnection(client: PoolClient, input: {
     await client.query(`INSERT INTO connections (id,workspace_id,provider,payer,credential,auth_mode)
       VALUES ($1,$2,$3,'company',$4,$5)`, values);
   }
-  await client.query(`
-    INSERT INTO project_company_connections (workspace_id,project_id,connection_id,provider,name) VALUES ($1,$2,$3,$4,$5)
-  `, [workspaceId, projectId, id, provider, name]);
+  if (projectId) {
+    await client.query(`
+      INSERT INTO project_company_connections (workspace_id,project_id,connection_id,provider,name) VALUES ($1,$2,$3,$4,$5)
+    `, [workspaceId, projectId, id, provider, name]);
+  } else {
+    await client.query(`
+      INSERT INTO workspace_company_connections (workspace_id,connection_id,provider,name) VALUES ($1,$2,$3,$4)
+    `, [workspaceId, id, provider, name]);
+  }
   return id;
 }

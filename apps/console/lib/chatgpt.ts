@@ -6,14 +6,14 @@ import type { Locale } from "./locale";
 import { localAdminOrigin, localCallbackHost, localOAuthPreview } from "./origin";
 
 type Attempt = { project: string; locale: Locale; adminSession: string; hostId: string; callback: string;
-  verifier: string; nonce: string; expiresAt: number;
+  verifier: string; nonce: string; expiresAt: number; name: string;
   previous?: Awaited<ReturnType<typeof chatgptRegistration>> & { id: string } };
 const globalState = globalThis as typeof globalThis & { connectorChatgptAttempts?: Map<string, Attempt> };
 const attempts = globalState.connectorChatgptAttempts ??= new Map();
 export const consoleHost = () => new URL(localAdminOrigin()).host;
 export const callbackHost = localCallbackHost;
 
-export async function startChatgpt(project: string, locale: Locale, adminSession: string, connection?: string) {
+export async function startChatgpt(project: string, locale: Locale, adminSession: string, connection: string | undefined, name: string) {
   const key = companyKey();
   if (!localOAuthPreview() || !key || !sessionIsActive(adminSession) ||
       !(await db().query("SELECT 1 FROM projects WHERE id=$1", [project])).rowCount) throw new Error("ChatGPT connection unavailable");
@@ -27,7 +27,7 @@ export async function startChatgpt(project: string, locale: Locale, adminSession
     if (pending.expiresAt <= now || pending.adminSession === adminSession && pending.project === project) attempts.delete(id);
   }
   if (attempts.size >= 32) throw new Error("Too many sign-in attempts");
-  attempts.set(state, { project, locale, adminSession, hostId, callback, verifier, nonce, previous, expiresAt: now + 300_000 });
+  attempts.set(state, { project, locale, adminSession, hostId, callback, verifier, nonce, previous, name, expiresAt: now + 300_000 });
   return url.href;
 }
 
@@ -50,7 +50,7 @@ export async function finishChatgpt(params: URLSearchParams) {
     if (!key) throw new Error();
     const session = await exchangeChatgptCode({ ...attempt, code, clientId });
     if (!sessionIsActive(attempt.adminSession)) return null;
-    const id = await saveChatgptConnection(db(), key, project, `ChatGPT · ${clientId.slice(-8)}`, session, attempt.previous);
+    const id = await saveChatgptConnection(db(), key, project, attempt.name, session, attempt.previous);
     return { project, locale, connection: id };
   } catch {
     return { project, locale, error: "chatgpt-failed" };
