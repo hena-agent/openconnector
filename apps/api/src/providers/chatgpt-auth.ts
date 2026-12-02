@@ -106,7 +106,11 @@ export async function requestDeviceCode(clientId: string = deviceClientId, reque
     headers: { "content-type": "application/json", "user-agent": userAgent },
     body: JSON.stringify({ client_id: clientId }),
   });
-  if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new ConnectionUnavailable(); }
+  if (!res.ok) {
+    const status = res.status;
+    await res.body?.cancel().catch(() => {});
+    throw new ConnectionUnavailable(`device usercode request failed (${status})`);
+  }
   const result = await res.json();
   const interval = Number(result?.interval ?? 5);
   if (!opaque(result?.device_auth_id) || result.device_auth_id.length > 256 ||
