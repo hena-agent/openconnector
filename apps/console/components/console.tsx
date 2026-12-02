@@ -442,8 +442,10 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
   return <section className="panel" id="company-connections" aria-labelledby="company-connections-title">
     <h2 id="company-connections-title">{t("공급자 연결", "Provider connections")}</h2>
     {chatgpt ? !project ?
-      <p className="help">{t("프로젝트 전용 설정에서 ChatGPT 계정을 연결하세요.",
-        "Connect a ChatGPT account in the project-specific settings.")}</p> : <>
+      <p className="help">{t("ChatGPT 계정은 프로젝트별 설정에서 연결합니다.",
+        "ChatGPT accounts are connected in project-specific settings.")}{" "}
+        <Link href={`${url(locale, "projects")}?workspace=${workspace}&provider=openai-chatgpt#new-project`}>
+          {t("프로젝트 만들고 연결", "Create a project and connect")}</Link></p> : <>
       <p className="help">{t("ChatGPT 계정으로 로그인하면 이 프로젝트에서 사용할 수 있는 모델을 보여 줍니다.",
         "Sign in to ChatGPT to see the models this project can use.")}</p>
       <p className="help">{t("Connector의 금액·출력 상한이 적용되지 않습니다. ChatGPT에서 한도를 설정하고 한도 초과 시 크레딧 사용을 끄세요.",
