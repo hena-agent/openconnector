@@ -23,6 +23,7 @@ test("create a project, copy its quick start, and review a gateway request and b
   const chooseProvider = async (name: string) => {
     await page.getByRole("button", { name: /^Provider · / }).click();
     await page.getByRole("menuitem", { name, exact: true }).click();
+    await expect(page.getByRole("button", { name: `Provider · ${name}` })).toBeVisible();
   };
   await expect(types.getByRole("link", { name: /^Text/ })).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "Provider · OpenAI" }).click();
@@ -32,27 +33,37 @@ test("create a project, copy its quick start, and review a gateway request and b
   await expect(page.getByRole("button", { name: "Check setup" })).toHaveCount(0);
 
   const connectionPanel = page.getByRole("region", { name: "Provider connections" });
+  const addPanel = page.getByRole("region", { name: "Add a company connection" });
+  const savedConnections = page.getByRole("region", { name: "Saved connections" });
   async function addConnection(provider: string, name: string, key: string) {
-    const keyInput = connectionPanel.getByLabel(`${provider} API key`, { exact: true });
-    await connectionPanel.getByLabel("Connection name", { exact: true }).fill(name);
+    if (!(await addPanel.isVisible())) {
+      await connectionPanel.getByRole("link", { name: "Manage workspace connections" }).click();
+    }
+    const keyInput = addPanel.getByLabel(`${provider} API key`, { exact: true });
+    await addPanel.getByLabel("Connection name (optional)", { exact: true }).fill(name);
     await keyInput.fill(key);
     if (provider === "OpenCode Go") {
-      await connectionPanel.getByRole("checkbox", { name: "I turned off Extra Usage in OpenCode Console." }).check();
+      await addPanel.getByRole("checkbox", { name: "I turned off Extra Usage in OpenCode Console." }).check();
     }
-    await connectionPanel.getByRole("button", { name: "Add connection" }).click();
-    await expect(connectionPanel.getByText(name, { exact: true })).toBeVisible();
+    await addPanel.getByRole("button", { name: "Add connection" }).click();
+    await expect(savedConnections.getByText(name, { exact: true })).toBeVisible();
     await expect(keyInput).toHaveValue("");
+  }
+  async function returnToModels() {
+    await page.getByRole("link", { name: "Browser onboarding", exact: true }).click();
+    await expect(connectionPanel).toBeVisible();
   }
   await expect(page.getByRole("button", { name: "Save model" })).toHaveCount(0);
   await addConnection("OpenAI", "Primary text team", providerKey);
-  const primary = connectionPanel.getByRole("listitem").filter({ hasText: "Primary text team" });
+  const primary = savedConnections.getByRole("listitem").filter({ hasText: "Primary text team" });
   await expect(primary).toContainText("Key verified on save");
   await primary.getByText("Rotate API key", { exact: true }).click();
-  await primary.getByLabel("New OpenAI API key").fill("fixture-rejected-key");
+  await primary.getByLabel("New API key").fill("fixture-rejected-key");
   await primary.getByRole("button", { name: "Save replacement key" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "The provider rejected this API key" })).toBeVisible();
   await expect(primary).toContainText("Key verified on save");
   await addConnection("OpenAI", "Alternate text team", "fixture-other-company-key");
+  await returnToModels();
   await page.getByRole("combobox", { name: "Provider connection" }).click();
   await page.getByRole("option", { name: /^Primary text team/ }).click();
   await page.getByLabel("Provider model ID").fill(model);
@@ -71,9 +82,11 @@ test("create a project, copy its quick start, and review a gateway request and b
   await chooseProvider("OpenRouter");
   const routerKey = "fixture-openrouter-company-key";
   await addConnection("OpenRouter", "Router team", routerKey);
-  await expect(connectionPanel.getByRole("listitem").filter({ hasText: "Router team" })).toContainText("Authentication unverified");
-  await connectionPanel.getByText("Rotate API key", { exact: true }).click();
-  await expect(connectionPanel.getByLabel("New OpenRouter API key", { exact: true })).toBeVisible();
+  const routerConnection = savedConnections.getByRole("listitem").filter({ hasText: "Router team" });
+  await expect(routerConnection).toContainText("Authentication unverified");
+  await routerConnection.getByText("Rotate API key", { exact: true }).click();
+  await expect(routerConnection.getByLabel("New API key", { exact: true })).toBeVisible();
+  await returnToModels();
   await page.getByLabel("Provider model ID").fill("fixture/router-text");
   await page.getByLabel("OpenRouter provider endpoint slug").fill("fixture/region");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
@@ -92,6 +105,7 @@ test("create a project, copy its quick start, and review a gateway request and b
 
   await chooseProvider("Anthropic");
   await addConnection("Anthropic", "Claude API key", "sk-ant-api03-fixture-key");
+  await returnToModels();
   await connectionPanel.getByText("Connect with workload identity (OAuth)", { exact: true }).click();
   await connectionPanel.getByLabel("OAuth connection name").fill("Claude workload");
   await connectionPanel.getByLabel("Workload profile").fill("test-profile");
@@ -101,17 +115,21 @@ test("create a project, copy its quick start, and review a gateway request and b
   await expect(page.getByText(/Supported models: gemini-3.5-flash-lite/)).toBeVisible();
   await expect(connectionPanel.getByText("Connect with workload identity (OAuth)", { exact: true })).toHaveCount(0);
   await addConnection("Gemini", "Gemini API key", "fixture-gemini-key");
+  await returnToModels();
 
   await chooseProvider("OpenCode Go");
   await expect(connectionPanel.getByText("x-opencode-session", { exact: true })).toBeVisible();
   await addConnection("OpenCode Go", "Go coding workspace", "oc_sk_fixture-go-key");
+  await returnToModels();
 
   await chooseProvider("DeepSeek");
   await expect(page.getByText(/Supported models: deepseek-flash/)).toBeVisible();
   await addConnection("DeepSeek", "DeepSeek team", "fixture-deepseek-key");
+  await returnToModels();
   await chooseProvider("Groq");
   await expect(page.getByText(/Supported models: llama-3.1-8b-instant/)).toBeVisible();
   await addConnection("Groq", "Groq team", "fixture-groq-key");
+  await returnToModels();
   await page.getByLabel("Provider model ID").fill("llama-3.3-70b-versatile");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
   await page.getByLabel("Context token limit").fill("1024");
@@ -130,11 +148,13 @@ test("create a project, copy its quick start, and review a gateway request and b
   await chooseProvider("Cerebras");
   await expect(page.getByText(/Supported models: qwen-3.8-27b/)).toBeVisible();
   await addConnection("Cerebras", "Cerebras team", "fixture-cerebras-key");
+  await returnToModels();
 
   await types.getByRole("link", { name: /^Image/ }).click();
   await chooseProvider("Seedream");
   await expect(connectionPanel.getByText("Primary text team", { exact: true })).toHaveCount(0);
   await addConnection("Seedream", "Image team", "fixture-image-company-key");
+  await returnToModels();
   await page.getByLabel("Provider model ID").fill("fixture-browser-image");
   await page.getByLabel("API alias").fill("image/browser");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
@@ -145,6 +165,7 @@ test("create a project, copy its quick start, and review a gateway request and b
   await types.getByRole("link", { name: /^Speech/ }).click();
   await chooseProvider("ElevenLabs");
   await addConnection("ElevenLabs", "Voice team", "fixture-voice-company-key");
+  await returnToModels();
   await page.getByLabel("Provider model ID").fill("fixture-browser-voice");
   await page.getByLabel("API alias").fill("voice/browser");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");

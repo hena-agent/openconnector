@@ -12,7 +12,8 @@ import type { Pricing } from "../money.js";
 
 type Action = "byok_connected" | "byok_rotated" | "byok_revoked" | "company_selected" | "key_issued" |
   "key_revoked" | "project_budget_changed" | "workspace_budget_changed" | "project_created" | "project_renamed" |
-  "company_model_saved" | "company_model_deleted" | "default_model_changed" | "company_connection_created" | "company_connection_rotated";
+  "company_model_saved" | "company_model_deleted" | "default_model_changed" | "company_connection_created" | "company_connection_rotated" |
+  "company_connection_shared" | "company_connection_renamed";
 
 export class ConsoleNotFound extends Error {}
 export class VaultUnavailable extends Error {}
@@ -90,34 +91,133 @@ export interface CompanyConnection {
   name: string;
   auth_mode: AuthMode;
   shared: boolean;
+  workspace_available: boolean;
   api_key_verified_at: Date | null;
   disabled_at: Date | null;
 }
 
-export async function listCompanyConnections(pool: Pool, project: string) {
+export async function listCompanyConnections(pool: Pool, project: string, includeWorkspace = false) {
   const { rows } = await pool.query<CompanyConnection>(`
-    SELECT a.connection_id AS id,a.provider,a.name,c.auth_mode,c.api_key_verified_at,c.disabled_at,EXISTS (
-      SELECT 1 FROM project_company_connections other WHERE other.workspace_id=a.workspace_id
-      AND other.connection_id=a.connection_id AND other.project_id<>a.project_id
-    ) AS shared
-    FROM project_company_connections a JOIN connections c ON c.id=a.connection_id
-    WHERE a.project_id=$1 AND (c.disabled_at IS NULL OR a.provider='openai-chatgpt')
-    ORDER BY a.name,a.connection_id
-  `, [project]);
+    SELECT c.id,c.provider,coalesce(w.name,a.name) AS name,c.auth_mode,c.api_key_verified_at,c.disabled_at,
+      w.connection_id IS NOT NULL AS workspace_available, EXISTS (
+        SELECT 1 FROM project_company_connections other WHERE other.workspace_id=p.workspace_id
+        AND other.connection_id=c.id AND other.project_id<>p.id
+      ) AS shared
+    FROM projects p JOIN connections c ON c.workspace_id=p.workspace_id AND c.payer='company'
+    LEFT JOIN project_company_connections a ON (a.workspace_id,a.project_id,a.connection_id,a.provider)=(p.workspace_id,p.id,c.id,c.provider)
+    LEFT JOIN workspace_company_connections w ON (w.workspace_id,w.connection_id,w.provider)=(p.workspace_id,c.id,c.provider)
+    WHERE p.id=$1 AND (a.connection_id IS NOT NULL OR ($2 AND w.connection_id IS NOT NULL))
+      AND (c.disabled_at IS NULL OR c.provider='openai-chatgpt')
+    ORDER BY name,c.id
+  `, [project, includeWorkspace]);
   return rows;
 }
 
 async function selectableConnection(client: PoolClient, project: ProjectSummary, provider: ProviderId, id: string) {
-  const { rows: [row] } = await client.query<{ name: string; shared: boolean; auth_mode: AuthMode }>(`
-    SELECT a.name,c.auth_mode,EXISTS (
+  const { rows: [row] } = await client.query<{ name: string; shared: boolean; workspace_available: boolean; auth_mode: AuthMode }>(`
+    SELECT a.name,c.auth_mode,w.connection_id IS NOT NULL AS workspace_available,EXISTS (
       SELECT 1 FROM project_company_connections other WHERE other.workspace_id=a.workspace_id
       AND other.connection_id=a.connection_id AND other.project_id<>a.project_id
     ) AS shared
     FROM project_company_connections a JOIN connections c ON c.id=a.connection_id
+    LEFT JOIN workspace_company_connections w ON (w.workspace_id,w.connection_id,w.provider)=(a.workspace_id,a.connection_id,a.provider)
     WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.provider=$3 AND a.connection_id=$4 AND c.disabled_at IS NULL
   `, [project.workspace_id, project.id, provider, id]);
   if (!row) throw new ConsoleNotFound();
   return row;
+}
+
+export async function listWorkspaceConnections(pool: Pool, workspace: string) {
+  return (await pool.query<Omit<CompanyConnection, "shared" | "workspace_available"> & {
+    project_count: number; model_count: number; models: { id: string; alias: string; project: string; project_name: string | null }[];
+  }>(`
+    SELECT w.connection_id AS id,w.provider,w.name,c.auth_mode,c.api_key_verified_at,c.disabled_at,
+      count(DISTINCT m.project_id)::int AS project_count,count(m.id)::int AS model_count,
+      coalesce(json_agg(json_build_object('id',m.id,'alias',m.alias,'project',p.id,'project_name',p.name)
+        ORDER BY p.name,p.id,m.alias) FILTER (WHERE m.id IS NOT NULL), '[]') AS models
+    FROM workspace_company_connections w JOIN connections c ON c.id=w.connection_id
+    LEFT JOIN project_models m ON (m.workspace_id,m.connection_id,m.provider)=(w.workspace_id,w.connection_id,w.provider)
+    LEFT JOIN projects p ON (p.workspace_id,p.id)=(m.workspace_id,m.project_id)
+    WHERE w.workspace_id=$1 AND c.disabled_at IS NULL
+    GROUP BY w.connection_id,w.provider,w.name,c.id
+    ORDER BY w.name,w.connection_id
+  `, [workspace])).rows;
+}
+
+async function workspaceConnectionAudit(client: PoolClient, workspace: string, action: Action, target: string) {
+  await client.query("INSERT INTO console_actions (workspace_id,action,target_id) VALUES ($1,$2,$3)", [workspace, action, target]);
+}
+
+export async function shareCompanyConnection(pool: Pool, project: string, provider: ProviderId, connection: string) {
+  await transaction(pool, async (client) => {
+    const current = await lockProject(client, project);
+    const existing = await selectableConnection(client, current, provider, connection);
+    if (existing.auth_mode !== "api-key" || provider === "openai-chatgpt") throw new ConsoleNotFound();
+    const result = await client.query(`
+      INSERT INTO workspace_company_connections (workspace_id,connection_id,provider,name) VALUES ($1,$2,$3,$4)
+      ON CONFLICT DO NOTHING
+    `, [current.workspace_id, connection, provider, existing.name]);
+    if (result.rowCount) await workspaceConnectionAudit(client, current.workspace_id, "company_connection_shared", connection);
+  });
+}
+
+export async function renameCompanyConnection(pool: Pool, scope: { workspace: string } | { project: string }, connection: string, name: string) {
+  await transaction(pool, async (client) => {
+    if ("workspace" in scope) {
+      await lockWorkspace(client, scope.workspace);
+      const result = await client.query("UPDATE workspace_company_connections SET name=$3 WHERE workspace_id=$1 AND connection_id=$2",
+        [scope.workspace, connection, name]);
+      if (!result.rowCount) throw new ConsoleNotFound();
+      await workspaceConnectionAudit(client, scope.workspace, "company_connection_renamed", connection);
+    } else {
+      const { workspace_id } = await lockProject(client, scope.project);
+      const result = await client.query(`
+        UPDATE project_company_connections a SET name=$4 FROM connections c
+        WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.connection_id=$3 AND c.id=a.connection_id
+          AND c.auth_mode IN ('chatgpt-oauth','workload-identity')
+      `, [workspace_id, scope.project, connection, name]);
+      if (!result.rowCount) throw new ConsoleNotFound();
+      await audit(client, scope.project, "company_connection_renamed", connection);
+    }
+  });
+}
+
+export async function saveWorkspaceConnection(pool: Pool, workspace: string, key: Buffer | undefined, form: {
+  provider: ProviderId; name: string; providerKey: string; replaces?: string; apiKeyVerified?: boolean;
+}) {
+  if (!key) throw new CompanyKeyUnavailable();
+  if (form.provider === "openai-chatgpt" || !validProviderApiKey(form.provider, form.providerKey)) throw new RangeError("Invalid provider API key");
+  return transaction(pool, async (client) => {
+    await lockWorkspace(client, workspace);
+    if (!(await client.query("SELECT 1 FROM workspaces WHERE id=$1", [workspace])).rowCount) throw new ConsoleNotFound();
+    let name = form.name;
+    if (form.replaces) {
+      const { rows: [old] } = await client.query<{ name: string }>(`
+        SELECT w.name FROM workspace_company_connections w JOIN connections c ON c.id=w.connection_id
+        WHERE w.workspace_id=$1 AND w.connection_id=$2 AND w.provider=$3 AND c.disabled_at IS NULL AND c.auth_mode='api-key'
+      `, [workspace, form.replaces, form.provider]);
+      if (!old) throw new StaleConnection();
+      name = old.name;
+    }
+    const id = await insertCompanyConnection(client, {
+      workspaceId: workspace, projectId: null, provider: form.provider, name, key, credential: form.providerKey,
+      apiKeyVerified: form.apiKeyVerified,
+    });
+    if (form.replaces) {
+      await client.query(`
+        INSERT INTO project_company_connections (workspace_id,project_id,connection_id,provider,name)
+        SELECT workspace_id,project_id,$3,provider,$4 FROM project_company_connections
+        WHERE workspace_id=$1 AND connection_id=$2
+      `, [workspace, form.replaces, id, name]);
+      await client.query("UPDATE project_models SET connection_id=$3 WHERE workspace_id=$1 AND connection_id=$2",
+        [workspace, form.replaces, id]);
+      await client.query("DELETE FROM workspace_company_connections WHERE workspace_id=$1 AND connection_id=$2", [workspace, form.replaces]);
+      await client.query("UPDATE connections SET disabled_at=clock_timestamp(),credential=NULL WHERE workspace_id=$1 AND id=$2 AND payer='company'",
+        [workspace, form.replaces]);
+    }
+    await workspaceConnectionAudit(client, workspace, form.replaces ? "company_connection_rotated" : "company_connection_created", id);
+    return id;
+  });
 }
 
 export async function saveCompanyConnection(pool: Pool, projectId: string, key: Buffer | undefined, form: {
@@ -133,7 +233,7 @@ export async function saveCompanyConnection(pool: Pool, projectId: string, key: 
   return transaction(pool, async (client) => {
     const project = await lockProject(client, projectId);
     const old = replaces ? await selectableConnection(client, project, form.provider, replaces) : null;
-    if (old?.shared) throw new SharedCompanyConnection();
+    if (old?.shared || old?.workspace_available) throw new SharedCompanyConnection();
     if (old && (old.auth_mode !== "api-key" || federated)) throw new RangeError("Cannot change authentication mode during rotation");
     const id = await insertCompanyConnection(client, {
       workspaceId: project.workspace_id, projectId, provider: form.provider, name: old?.name ?? form.name, key,
@@ -286,6 +386,12 @@ export async function saveCompanyModel(pool: Pool, projectId: string, key: Buffe
 
     let connection = form.connectionId ?? existing?.connection_id ?? models[0]?.connection_id;
     if (form.connectionId) {
+      await client.query(`
+        INSERT INTO project_company_connections (workspace_id,project_id,connection_id,provider,name)
+        SELECT w.workspace_id,$2,w.connection_id,w.provider,w.name FROM workspace_company_connections w
+        JOIN connections c ON c.id=w.connection_id AND c.disabled_at IS NULL AND c.auth_mode='api-key'
+        WHERE w.workspace_id=$1 AND w.connection_id=$3 AND w.provider=$4 ON CONFLICT DO NOTHING
+      `, [project.workspace_id, projectId, form.connectionId, provider]);
       await selectableConnection(client, project, provider, form.connectionId);
       if (provider === "openai-chatgpt" && !(await client.query(
         "SELECT 1 FROM connections WHERE id=$1 AND $2=ANY(oauth_models)", [form.connectionId, model],
@@ -304,6 +410,8 @@ export async function saveCompanyModel(pool: Pool, projectId: string, key: Buffe
           UPDATE connections SET disabled_at=clock_timestamp(),credential=NULL WHERE id=$1 AND payer='company'
             AND disabled_at IS NULL AND NOT EXISTS (
               SELECT 1 FROM project_company_connections WHERE connection_id=$1 AND project_id<>$2
+            ) AND NOT EXISTS (
+              SELECT 1 FROM workspace_company_connections WHERE connection_id=$1
             )
         `, [previous, projectId]);
       }

@@ -5,7 +5,10 @@ import OpenAI from "openai";
 import pg from "pg";
 import { createApp } from "../src/app.js";
 import { migrate } from "../src/bootstrap.js";
-import { ConsoleNotFound, createProject, issueProjectKey, listCompanyConnections, projectDetails, saveCompanyConnection, saveCompanyModel } from "../src/console/store.js";
+import {
+  ConsoleNotFound, createProject, issueProjectKey, listCompanyConnections, listWorkspaceConnections, projectDetails,
+  renameCompanyConnection, saveCompanyConnection, saveCompanyModel, saveWorkspaceConnection, shareCompanyConnection, StaleConnection,
+} from "../src/console/store.js";
 import type { AssetStore } from "../src/media/assets.js";
 import { processNextJob } from "../src/media/worker.js";
 import { builtinProviders } from "../src/providers/registry.js";
@@ -15,7 +18,7 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const mp3 = Buffer.from("ID3-fixture");
 
 test("console setup provisions one key for text, image, and speech, and shows their settled costs", {
-  skip: !database && "set TEST_DATABASE_URL to a PostgreSQL test database", timeout: 15_000,
+  skip: !database && "set TEST_DATABASE_URL to a PostgreSQL test database", timeout: 30_000,
 }, async (t) => {
   const schema = `test_onboarding_${randomBytes(8).toString("hex")}`;
   const admin = new pg.Pool({ connectionString: database });
@@ -221,17 +224,52 @@ test("console setup provisions one key for text, image, and speech, and shows th
   assert.deepEqual((await (await request("/usage", otherKey)).json()).data, []);
   assert.deepEqual((await projectDetails(pool, otherProject)).usage, []);
 
+  const workspace = before.project.workspace_id;
+  const thirdProject = await createProject(pool, "Separate workspace", null);
+  await shareCompanyConnection(pool, project, "openai", textConnection);
+  await shareCompanyConnection(pool, project, "openai", textConnection);
+  await renameCompanyConnection(pool, { workspace }, textConnection, "Workspace text");
+  assert.deepEqual(await listCompanyConnections(pool, otherProject), []);
+  assert.deepEqual((await listCompanyConnections(pool, otherProject, true)).map(({ name }) => name), ["Workspace text"]);
+  assert.deepEqual(await listCompanyConnections(pool, thirdProject, true), []);
+  await assert.rejects(saveCompanyModel(pool, thirdProject, undefined, textModel), ConsoleNotFound);
+  await saveCompanyModel(pool, otherProject, undefined, textModel);
+  const otherSdk = new OpenAI({ apiKey: otherKey, baseURL: gateway, maxRetries: 0, timeout: 5000 });
+  const otherStream = await otherSdk.chat.completions.create({
+    model: "chat/primary", messages: [{ role: "user", content: "Hello" }], stream: true,
+    stream_options: { include_usage: true }, max_completion_tokens: 10,
+  });
+  for await (const _chunk of otherStream) { /* Consume the stream to settle its usage. */ }
+  assert.equal(calls.openai, 2);
+  assert.equal((await projectDetails(pool, otherProject)).spend.settled, "12");
+  assert.equal((await projectDetails(pool, project)).spend.settled, "1032");
+  assert.equal((await projectDetails(pool, project)).spend.workspace_settled, "1044");
+  assert.deepEqual((await listWorkspaceConnections(pool, workspace)).map(({ project_count, model_count }) =>
+    [project_count, model_count]), [[2, 3]]);
+  const unassigned = await saveWorkspaceConnection(pool, workspace, key, {
+    provider: "openai", name: "Unused workspace key", providerKey: "fixture-other-company-key",
+  });
+  assert.ok((await listCompanyConnections(pool, otherProject, true)).some(({ id }) => id === unassigned));
+  assert.ok(!(await listCompanyConnections(pool, otherProject)).some(({ id }) => id === unassigned));
+
+  await shareCompanyConnection(pool, project, "seedream", imageConnection);
+  await saveCompanyModel(pool, otherProject, undefined, {
+    ...common, provider: "seedream", connectionId: imageConnection, alias: "image/primary", model: "fixture-image", unitRate: 1000n,
+  });
   const queuedBeforeRotation = await request("/jobs/images", projectKey, {
     method: "POST", headers: { "content-type": "application/json", "idempotency-key": "pending-before-rotation" },
     body: JSON.stringify(image),
   });
   assert.equal(queuedBeforeRotation.status, 202);
   const pendingId = (await queuedBeforeRotation.json()).id;
-  const replacement = await saveCompanyConnection(pool, project, key, {
+  const replacementKey = {
     provider: "seedream", name: "", providerKey: "fixture-replacement-key", replaces: imageConnection,
-  });
+  } as const;
+  const replacement = await saveWorkspaceConnection(pool, workspace, key, replacementKey);
+  await assert.rejects(saveWorkspaceConnection(pool, workspace, key, replacementKey), StaleConnection);
   assert.notEqual(replacement, imageConnection);
   assert.equal((await projectDetails(pool, project)).routes.find((route) => route.provider === "seedream")?.connection_id, replacement);
+  assert.equal((await projectDetails(pool, otherProject)).routes.find((route) => route.provider === "seedream")?.connection_id, replacement);
   assert.equal(await processNextJob(worker), true);
   const after = (await projectDetails(pool, project)).usage.find((row) => row.id === pendingId);
   assert.equal(after?.state, "not_sent");
