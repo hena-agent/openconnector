@@ -24,8 +24,8 @@ import { anthropicWorkloads } from "../src/providers/anthropic-auth.js";
 import { geminiProvider } from "../src/providers/gemini.js";
 import { vertexWorkloads } from "../src/providers/vertex-auth.js";
 import { chatgptProvider } from "../src/providers/chatgpt.js";
-import { chatgptAccess, chatgptHost, chatgptRegistration, disconnectChatgpt, saveChatgptConnection } from "../src/chatgpt-connections.js";
-import { activateByok, ConsoleNotFound, deleteCompanyModel, ModelConflict, projectDetails, saveCompanyConnection, saveCompanyModel, selectDefaultModel, StaleConnection, VaultUnavailable } from "../src/console/store.js";
+import { chatgptAccess, chatgptHost, chatgptRegistration, disconnectChatgpt, saveChatgptConnection, saveWorkspaceChatgptConnection } from "../src/chatgpt-connections.js";
+import { activateByok, ConsoleNotFound, deleteCompanyModel, ModelConflict, projectDetails, saveCompanyConnection, saveCompanyModel, saveWorkspaceModel, selectDefaultModel, StaleConnection, VaultUnavailable } from "../src/console/store.js";
 import { findRoute } from "../src/store.js";
 import type { ProviderRegistry } from "../src/providers/contracts.js";
 import type { ResponsesRequest } from "../src/providers/openai-schemas.js";
@@ -150,6 +150,27 @@ test("ChatGPT OAuth is opt-in, Responses-only, does not switch billing, and seri
     { hostId, clientId: session.clientId, subject: session.subject, revision: previous.revision + 1 });
   await assert.rejects(saveChatgptConnection(f.pool, f.encryptionKey, f.project.projectId, "ChatGPT fixture",
     session, { id, revision: previous.revision }));
+});
+
+test("ChatGPT OAuth workspace connections are shared by projects and workspace models", options, async (t) => {
+  const native = providerModel;
+  const alias = `openai/${native}`;
+  const providers = new Map(builtinProviders(() => { throw new Error("Unexpected fallback to OpenAI API key"); }));
+  const unused: typeof fetch = async () => { throw new Error("Unexpected provider call"); };
+  const f = await fixture(t, unused, {}, providers);
+  const session = { clientId: "oaiapp_workspace", subject: "workspace-subject", hostId: await chatgptHost(f.pool),
+    accessToken: "workspace-access", refreshToken: "workspace-refresh", idToken: "workspace-id",
+    expiresAt: Date.now() + 3_600_000, models: [native], accountId: "workspace-account" };
+  const connectionId = await saveWorkspaceChatgptConnection(f.pool, f.encryptionKey, f.project.workspaceId, "ChatGPT workspace", session);
+  await saveWorkspaceModel(f.pool, f.project.workspaceId, {
+    provider: "openai-chatgpt", model: native, connectionId, providerKey: null, modelId: null,
+    inputRate: 0n, outputRate: 0n, cachedInputRate: null, priceVersion: "chatgpt-plan", contextLimit: 1, outputLimit: 1,
+  });
+  const auth = { workspace_id: f.project.workspaceId, project_id: f.project.projectId, key_id: f.project.keyId };
+  assert.equal((await findRoute(f.pool, auth, alias))?.connectionId, connectionId);
+  const access = chatgptAccess(f.pool, f.encryptionKey);
+  assert.deepEqual(await access(f.project.projectId, connectionId, native, AbortSignal.timeout(1000)),
+    { token: "workspace-access", baseUrl: "https://api.openai.com/v1", accountId: "workspace-account" });
 });
 
 for (const [provider, model, url] of [

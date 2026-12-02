@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { CompanyConnection, ConsoleRoute, ProjectSummary, UsageFilter, listWorkspaceConnections, projectDetails } from "@connector/api/console-store";
 import { isProviderId, qualifiedTextModelId, supportedModelIds, supportsWorkloadIdentity, type ProviderId } from "@connector/api/provider-catalog";
 import type { ConsoleEnvironment } from "@connector/api/console-environment";
-import { addInitialWorkspace, addProject, changeWorkspaceModel, connectChatgpt, editWorkspaceConnection, login, logout, removeChatgptSession, renameProjectOAuthConnection, saveConnection, shareConnection, update, useProjectModelInWorkspace } from "../lib/actions";
+import { addInitialWorkspace, addProject, changeWorkspaceModel, connectChatgpt, editWorkspaceConnection, login, logout, removeChatgptSession, removeWorkspaceChatgptSession, renameProjectOAuthConnection, saveConnection, shareConnection, update, useProjectModelInWorkspace } from "../lib/actions";
 import { capabilities, capabilityLabels, dollars, isCapability, labels, providers, sections, url, words, workspaceConnectionsUrl, type Locale, type Section } from "../lib/locale";
 import IssueKey from "./issue-key";
 import { FilterPicker, LanguagePicker, ProjectSwitcher, ProviderPicker, WorkspacePicker } from "./pickers";
@@ -217,8 +217,8 @@ function WorkspaceKeyForm({ locale, workspace, provider, project }: Localized & 
   </form>;
 }
 
-function WorkspaceConnectionActions({ locale, workspace, company, connection, project }: Localized & {
-  workspace: string; company: boolean; connection: WorkspaceConnection; project?: string;
+function WorkspaceConnectionActions({ locale, workspace, company, connection, project, allowRotate = true }: Localized & {
+  workspace: string; company: boolean; connection: WorkspaceConnection; project?: string; allowRotate?: boolean;
 }) {
   const t = words(locale);
   return <>
@@ -231,7 +231,7 @@ function WorkspaceConnectionActions({ locale, workspace, company, connection, pr
         <button>{t("이름 저장", "Save name")}</button>
       </form>
     </details>
-    {company && <details className="advanced"><summary>{t("API 키 교체", "Rotate API key")}</summary>
+    {company && allowRotate && <details className="advanced"><summary>{t("API 키 교체", "Rotate API key")}</summary>
       <form className="form" action={editWorkspaceConnection.bind(null, locale, workspace, connection.provider, "rotate", project)}>
         <input type="hidden" name="connection_id" value={connection.id} />
         <p className="help">{t("이 연결을 쓰는 모든 프로젝트 모델이 전환됩니다. 이미 대기 중인 작업은 새 키로 보내지 않습니다.",
@@ -306,7 +306,7 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
     ? available.find((connection) => connection.id === edit.connection_id)?.id
     : plan ? available[0]?.id : available.length === 1 ? available[0].id : undefined);
   const models = planModels.find((entry) => entry.id === selectedConnection)?.models ?? [];
-  const projectOnlyProvider = !pid && (plan || kind === "google-vertex");
+  const projectOnlyProvider = !pid && kind === "google-vertex";
   const defaultAction = pid ? update.bind(null, locale, pid, "default-model")
     : changeWorkspaceModel.bind(null, locale, workspace, "default");
   const saveAction = pid ? update.bind(null, locale, pid, "save-model")
@@ -441,13 +441,11 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
   const managedConnections = new Map(workspaceConnections.map((connection) => [connection.id, connection]));
   return <section className="panel" id="company-connections" aria-labelledby="company-connections-title">
     <h2 id="company-connections-title">{t("공급자 연결", "Provider connections")}</h2>
-    {chatgpt ? !project ?
-      <p className="help">{t("ChatGPT 계정은 프로젝트별 설정에서 연결합니다.",
-        "ChatGPT accounts are connected in project-specific settings.")}{" "}
-        <Link href={`${url(locale, "projects")}?workspace=${workspace}&provider=openai-chatgpt#new-project`}>
-          {t("프로젝트 만들고 연결", "Create a project and connect")}</Link></p> : <>
-      <p className="help">{t("ChatGPT 계정으로 로그인하면 이 프로젝트에서 사용할 수 있는 모델을 보여 줍니다.",
-        "Sign in to ChatGPT to see the models this project can use.")}</p>
+    {chatgpt ? <>
+      <p className="help">{project ? t("ChatGPT 계정으로 로그인하면 이 프로젝트에서 사용할 수 있는 모델을 보여 줍니다.",
+        "Sign in to ChatGPT to choose the models this project can use.")
+        : t("ChatGPT 계정으로 로그인하면 이 워크스페이스의 프로젝트에서 사용할 수 있는 모델을 보여 줍니다.",
+          "Sign in to ChatGPT to choose the models this workspace can use.")}</p>
       <p className="help">{t("Connector의 금액·출력 상한이 적용되지 않습니다. ChatGPT에서 한도를 설정하고 한도 초과 시 크레딧 사용을 끄세요.",
         "Connector dollar and output caps do not apply. Set limits in ChatGPT and turn off credits after reaching plan limits.")}{" "}
         <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">{t("ChatGPT 사용량 ↗", "ChatGPT Usage ↗")}</a></p>
@@ -470,19 +468,21 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
          {allowChatgpt && !connection.disabled_at && <Link href={`${planPath}&connection=${connection.id}#provider-form`}
         aria-current={selectedConnection === connection.id ? "true" : undefined}>
           {selectedConnection === connection.id ? t("선택한 계정", "Selected account") : t("이 계정의 모델 보기", "Choose this account")}</Link>}
-          {project && company && <div className="buttons">
-          {localChatgpt && <form action={connectChatgpt.bind(null, locale, project)}>
+          {company && <div className="buttons">
+          {localChatgpt && project && <form action={connectChatgpt.bind(null, locale, project)}>
             <input type="hidden" name="connection_id" value={connection.id} />
             <button>{t("다시 로그인", "Sign in again")}</button>
           </form>}
-          {!connection.disabled_at && <form action={removeChatgptSession.bind(null, locale, project)}>
+          {!connection.disabled_at && <form action={project
+            ? removeChatgptSession.bind(null, locale, project)
+            : removeWorkspaceChatgptSession.bind(null, locale, workspace)}>
             <input type="hidden" name="connection_id" value={connection.id} />
             <button>{t("연결 해제", "Disconnect")}</button>
           </form>}
          </div>}
-          {project && company && <details className="advanced" open={!localChatgpt || undefined}>
+          {company && <details className="advanced" open={!localChatgpt || undefined}>
             <summary>{t("기기 코드로 로그인", "Sign in with a device code")}</summary>
-            <ChatGPTDeviceLogin locale={locale} project={project} connection={connection.id} />
+            <ChatGPTDeviceLogin locale={locale} project={project} workspace={project ? undefined : workspace} connection={connection.id} />
           </details>}
       </>
         : connection.auth_mode === "workload-identity" ? <small>{t("워크로드 ID · OAuth · 인증 미확인", "Workload identity · OAuth · Authentication unverified")}</small>
@@ -503,7 +503,7 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
           <button>{t("워크스페이스에서 사용 가능으로 전환", "Make available in this workspace")}</button>
         </form>)}
       {managed && <WorkspaceConnectionActions locale={locale} workspace={workspace} company={company}
-        project={project} connection={managed} />}
+        project={project} connection={managed} allowRotate={connection.auth_mode === "api-key"} />}
       {project && connection.auth_mode === "api-key" && !connection.workspace_available && !connection.shared && company && <details className="advanced">
           <summary>{t("API 키 교체", "Rotate API key")}</summary>
           <form className="form" action={saveConnection.bind(null, locale, project, provider, true, "api-key")}>
@@ -528,6 +528,10 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
         <ChatGPTDeviceLogin locale={locale} project={project} requirePolicy />
       </details>
      </> : <p className="help">{t("환경 설정에서 연결 암호화 키를 설정하세요.", "Configure the connection encryption key in Environment.")}</p>)}
+     {!project && chatgpt && (company ? <details className="advanced" open>
+       <summary>{t("기기 코드로 로그인", "Sign in with a device code")}</summary>
+       <ChatGPTDeviceLogin locale={locale} workspace={workspace} requirePolicy />
+     </details> : <p className="help">{t("환경 설정에서 연결 암호화 키를 설정하세요.", "Configure the connection encryption key in Environment.")}</p>)}
      {company && !vertex && !chatgpt &&
        <WorkspaceKeyForm key={provider} locale={locale} workspace={workspace} provider={provider} project={project} />}
     {!company && !chatgpt ? <p className="help"><Link href={url(locale, "settings", project)}>
