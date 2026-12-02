@@ -1,12 +1,13 @@
 import { listCompanyConnections, listProjects, listWorkspaceConnections, listWorkspaces, projectDetails, ConsoleNotFound } from "@connector/api/console-store";
 import { notFound, redirect } from "next/navigation";
 import { accessOnly, authenticated, canStoreCompany, configuredApiBase, db, environment, requireSession, validId, vault } from "../../../lib/server";
-import { isLocale, url, workspaceConnectionsUrl } from "../../../lib/locale";
+import { isLocale, providers, url, workspaceConnectionsUrl } from "../../../lib/locale";
 import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash, WorkspaceConnections, WorkspaceList } from "../../../components/console";
 import type { Section } from "../../../lib/locale";
 import { readUsageFilter } from "../../../lib/usage";
 import { localOAuthPreview } from "../../../lib/origin";
 import { chatgptInventory } from "@connector/api/chatgpt-connections";
+import { isProviderId } from "@connector/api/provider-catalog";
 
 type Query = Record<string, string | string[] | undefined>;
 const one = (x: string | string[] | undefined) => typeof x === "string" ? x : undefined;
@@ -49,19 +50,24 @@ export default async function Page({ params, searchParams }: {
     if (!workspaces.length) redirect(workspaceConnectionsUrl(locale));
     const workspace = workspaces.find((id) => id === query.workspace);
     return <Shell locale={locale} active="projects" projects={projects} workspace={workspace}>
-      {flash}<Projects locale={locale} projects={projects} workspaces={workspaces} workspace={workspace} />
+      {flash}<Projects locale={locale} projects={projects} workspaces={workspaces} workspace={workspace} provider={one(query.provider)} />
     </Shell>;
   }
   if (group === "workspaces" && parts.length === 1) {
-    return <Shell locale={locale} active="workspace-connections" projects={projects}>
+    return <Shell locale={locale} active="providers" projects={projects}>
       {flash}<WorkspaceList locale={locale} projects={projects} workspaces={await listWorkspaces(db())} />
     </Shell>;
   }
   if (group === "workspaces" && id && validId(id) && view === "connections" && parts.length === 3) {
     if (!(await listWorkspaces(db())).includes(id)) notFound();
-    const workspaceProjects = projects.filter((project) => project.workspace_id === id);
-    return <Shell locale={locale} active="workspace-connections" workspace={id} projects={projects}>
-      {flash}<WorkspaceConnections locale={locale} workspace={id} projects={workspaceProjects} selected={one(query.provider)}
+    const workspaceProject = projects.find((project) => project.workspace_id === id);
+    const provider = one(query.provider);
+    if (workspaceProject) {
+      const target = url(locale, "providers", workspaceProject.id);
+      redirect(provider && isProviderId(provider) ? `${target}?type=${providers[provider].capability}&provider=${provider}` : target);
+    }
+    return <Shell locale={locale} active="providers" workspace={id} projects={projects}>
+      {flash}<WorkspaceConnections locale={locale} workspace={id} selected={provider}
         company={company} connections={await listWorkspaceConnections(db(), id)} />
     </Shell>;
   }
@@ -72,7 +78,9 @@ export default async function Page({ params, searchParams }: {
   let details: Awaited<ReturnType<typeof projectDetails>>;
   try { details = await projectDetails(db(), id, filters); }
   catch (error) { if (error instanceof ConsoleNotFound) notFound(); throw error; }
-  const connections = section === "providers" ? await listCompanyConnections(db(), id, true) : [];
+  const [connections, workspaceConnections] = section === "providers" ? await Promise.all([
+    listCompanyConnections(db(), id, true), listWorkspaceConnections(db(), details.project.workspace_id),
+  ]) : [[], []];
   const allowChatgptPreview = localOAuthPreview();
   const chatgpt = allowChatgptPreview && section === "providers" && (query.provider === "openai-chatgpt" ||
     query.provider === "openai" && query.auth === "chatgpt" ||
@@ -81,7 +89,7 @@ export default async function Page({ params, searchParams }: {
   return <Shell locale={locale} active={section} project={id} projects={projects}>
     {flash}
     {section === "overview" && <Overview locale={locale} data={details} />}
-    {section === "providers" && <Routing locale={locale} data={details} connections={connections} company={company} byok={byok}
+    {section === "providers" && <Routing locale={locale} data={details} connections={connections} workspaceConnections={workspaceConnections} company={company} byok={byok}
       type={one(query.type)} selected={one(query.provider)} model={one(query.model)} chatgpt={chatgpt} allowChatgptPreview={allowChatgptPreview}
       connection={one(query.connection)} planModels={planModels} />}
     {section === "keys" && <Keys locale={locale} data={details} apiBase={configuredApiBase()} byok={byok} />}

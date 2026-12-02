@@ -144,7 +144,13 @@ export async function addProject(locale: Locale, form: FormData) {
     redirect(`${url(locale, "projects")}?error=${reason(error)}`);
   }
   revalidatePath(`/${locale}/projects`);
-  redirect(`${url(locale, "providers", project)}?notice=project-created`);
+  const selected = form.get("provider");
+  const outcome = new URLSearchParams({ notice: "project-created" });
+  if (typeof selected === "string" && isProviderId(selected)) {
+    outcome.set("provider", selected);
+    outcome.set("type", providerCatalog[selected].capability);
+  }
+  redirect(`${url(locale, "providers", project)}?${outcome}`);
 }
 
 export async function addInitialWorkspace(locale: Locale) {
@@ -243,12 +249,13 @@ export async function saveConnection(locale: Locale, project: string, selected: 
 }
 
 export async function editWorkspaceConnection(locale: Locale, workspace: string, selected: string,
-  operation: "add" | "rotate" | "rename", form: FormData) {
+  operation: "add" | "rotate" | "rename", project: string | undefined, form: FormData) {
   await requireSession(localeOf(locale));
   const w = id(workspace);
   const kind = provider(selected);
-  const target = workspaceConnectionsUrl(locale, w);
+  const target = project ? url(locale, "providers", id(project)) : workspaceConnectionsUrl(locale, w);
   const outcome = new URLSearchParams({ provider: kind });
+  if (project) outcome.set("type", providerCatalog[kind].capability);
   try {
     if (kind === "openai-chatgpt") throw new Invalid();
     if (operation === "rename") {
@@ -256,15 +263,16 @@ export async function editWorkspaceConnection(locale: Locale, workspace: string,
     } else {
       if (operation !== "add" && operation !== "rotate") throw new Invalid();
       const replaces = operation === "rotate" ? id(field(form, "connection_id")) : undefined;
-      await saveWorkspaceConnection(db(), w, companyKey(), {
+      const saved = await saveWorkspaceConnection(db(), w, companyKey(), {
         provider: kind, name: replaces ? "" : connectionName(providerCatalog[kind].name, form),
         replaces, ...await verifiedKey(kind, form),
       });
+      if (project) outcome.set("connection", saved);
     }
     revalidatePath(`/${locale}`, "layout");
     outcome.set("notice", operation === "add" ? "connection-created" : operation === "rotate" ? "connection-rotated" : "saved");
   } catch (error) { outcome.set("error", reason(error)); }
-  redirect(`${target}?${outcome}`);
+  redirect(`${target}?${outcome}${project ? "#company-connections" : ""}`);
 }
 
 export async function shareConnection(locale: Locale, project: string, selected: string, form: FormData) {

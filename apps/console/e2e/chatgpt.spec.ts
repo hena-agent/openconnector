@@ -94,5 +94,5 @@ test("connects ChatGPT, saves a model, and manages the same connection from Open
   await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-fixture-secondary-account");
   expect(await page.content()).not.toContain("browser-secret");
   await page.getByRole("navigation", { name: "OpenAI authentication" }).getByRole("link", { name: "OpenAI API key" }).click();
-  await expect(page.getByRole("link", { name: "Manage workspace connections" })).toBeVisible();
+  await expect(page.getByLabel("OpenAI API key", { exact: true })).toBeVisible();
 });
