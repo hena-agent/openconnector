@@ -43,11 +43,13 @@ function probeConsole(port: number, host: string) {
 }
 
 export const test = base.extend<{
+  localOAuthPreview: boolean;
   connector: { consoleURL: string; gatewayURL: string; token: string;
     activity: () => Promise<{ providerCalls: number; requests: number; jobs: number; storageChecks: number }>;
     seedUsage: () => Promise<{ projectId: string; unconfirmedId: string; notSentId: string; otherId: string }> };
 }>({
-  connector: async ({}, use) => {
+  localOAuthPreview: [true, { option: true }],
+  connector: async ({ localOAuthPreview }, use) => {
     assert.ok(database, "Set TEST_DATABASE_URL to a PostgreSQL test database");
     const schema = `test_console_browser_${randomBytes(8).toString("hex")}`;
     const admin = new pg.Pool({ connectionString: database, connectionTimeoutMillis: 3000 });
@@ -90,6 +92,7 @@ export const test = base.extend<{
         cwd: new URL("../", import.meta.url),
         env: {
           ...process.env, ADMIN_DATABASE_URL: isolated.href, ADMIN_PORT: String(port),
+          ADMIN_BIND: localOAuthPreview ? "127.0.0.1" : "0.0.0.0",
           ADMIN_GATEWAY_PORT: new URL(gatewayURL).port, CONNECTOR_ADMIN_TOKEN: token,
           CONNECTOR_ADMIN_COMPANY_KEY: encryptionKey.toString("hex"), BYOK_VAULT_URL: "", BYOK_VAULT_WRAP_TOKEN: "",
           NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${new URL("./chatgpt-mock.mjs", import.meta.url).href}`.trim(),
