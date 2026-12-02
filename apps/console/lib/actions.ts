@@ -14,7 +14,7 @@ import { isProviderId, providerCatalog, validModelRouting, validProviderApiKey, 
 import { verifyProviderApiKey } from "@connector/api/verify-api-key";
 import { isLocale, url, workspaceConnectionsUrl, type Locale, type Section } from "./locale";
 import { activeSessionId, companyKey, db, endSession, requireSession, signIn, validId, vault } from "./server";
-import { startChatgpt } from "./chatgpt";
+import { DeviceLoginUnavailable, pollChatgptDevice, startChatgpt, startChatgptDevice } from "./chatgpt";
 import { disconnectChatgpt } from "@connector/api/chatgpt-connections";
 
 function localeOf(locale: Locale) { if (!isLocale(locale)) throw new Error("Invalid locale"); return locale; }
@@ -118,6 +118,30 @@ export async function connectChatgpt(locale: Locale, project: string, form: Form
     authorization = await startChatgpt(project, locale, admin, connection, connectionName("ChatGPT", form));
   } catch { redirect(`${target}&error=chatgpt-failed`); }
   redirect(authorization);
+}
+
+export type DeviceStart =
+  | { status: "ready"; id: string; verificationUrl: string; userCode: string; interval: number; expiresAt: number }
+  | { status: "unavailable" }
+  | { status: "failed" };
+
+export async function beginChatgptDevice(locale: Locale, project: string, form: FormData): Promise<DeviceStart> {
+  const admin = await activeSessionId();
+  if (!admin) return { status: "unavailable" };
+  try {
+    localeOf(locale);
+    const connection = form.has("connection_id") ? id(field(form, "connection_id")) : undefined;
+    if (!connection && field(form, "accept_policy") !== "yes") throw new Invalid();
+    const ready = await startChatgptDevice(id(project), locale, admin, connection, connectionName("ChatGPT", form));
+    return { status: "ready", ...ready };
+  } catch (error) {
+    return { status: error instanceof DeviceLoginUnavailable ? "unavailable" : "failed" };
+  }
+}
+
+export async function checkChatgptDevice(attempt: string) {
+  if (!(await activeSessionId()) || !/^[A-Za-z0-9_-]{43}$/.test(attempt)) return { status: "expired" as const };
+  return pollChatgptDevice(attempt);
 }
 
 export async function removeChatgptSession(locale: Locale, project: string, form: FormData) {
