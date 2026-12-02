@@ -123,7 +123,9 @@ export async function connectChatgpt(locale: Locale, project: string, form: Form
 export type DeviceStart =
   | { status: "ready"; id: string; verificationUrl: string; userCode: string; interval: number; expiresAt: number }
   | { status: "unavailable" }
-  | { status: "failed" };
+  | { status: "failed"; stage?: string };
+
+const deviceStage = (error: unknown) => error instanceof Error ? (error as Error & { stage?: string }).stage : undefined;
 
 export async function beginChatgptDevice(locale: Locale, project: string, form: FormData): Promise<DeviceStart> {
   const admin = await adminKey();
@@ -135,7 +137,8 @@ export async function beginChatgptDevice(locale: Locale, project: string, form: 
     const ready = await startChatgptDevice(id(project), locale, admin, connection, connectionName("ChatGPT", form));
     return { status: "ready", ...ready };
   } catch (error) {
-    return { status: error instanceof DeviceLoginUnavailable ? "unavailable" : "failed" };
+    if (!(error instanceof DeviceLoginUnavailable)) console.error("ChatGPT device start failed", error);
+    return error instanceof DeviceLoginUnavailable ? { status: "unavailable" } : { status: "failed", stage: deviceStage(error) };
   }
 }
 
@@ -149,7 +152,8 @@ export async function beginWorkspaceChatgptDevice(locale: Locale, workspace: str
     const ready = await startWorkspaceChatgptDevice(id(workspace), locale, admin, connection, connectionName("ChatGPT", form));
     return { status: "ready", ...ready };
   } catch (error) {
-    return { status: error instanceof DeviceLoginUnavailable ? "unavailable" : "failed" };
+    if (!(error instanceof DeviceLoginUnavailable)) console.error("ChatGPT workspace device start failed", error);
+    return error instanceof DeviceLoginUnavailable ? { status: "unavailable" } : { status: "failed", stage: deviceStage(error) };
   }
 }
 

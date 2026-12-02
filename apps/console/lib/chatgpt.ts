@@ -75,35 +75,48 @@ export async function finishChatgpt(params: URLSearchParams) {
 
 async function startDevice(scope: DeviceScope, locale: Locale, adminSession: string,
   connection: string | undefined, name: string) {
-  const key = companyKey();
-  if (!key || !(await adminKeyActive(adminSession))) throw new DeviceLoginUnavailable();
-  const exists = "project" in scope
-    ? await db().query("SELECT 1 FROM projects WHERE id=$1", [scope.project])
-    : await db().query("SELECT 1 FROM workspaces WHERE id=$1", [scope.workspace]);
-  if (!exists.rowCount) throw new DeviceLoginUnavailable();
-  const hostId = await chatgptHost(db());
-  const previous = connection ? {
-    ...("project" in scope
-      ? await chatgptRegistration(db(), key, scope.project, connection)
-      : await chatgptWorkspaceRegistration(db(), key, scope.workspace, connection)),
-    id: connection,
-  } : undefined;
-  if (previous && previous.hostId !== hostId) throw new DeviceLoginUnavailable();
-  const challenge = await requestDeviceCode(deviceClientId);
-  const now = Date.now();
-  for (const [id, pending] of deviceAttempts) {
-    const same = "project" in pending.scope && "project" in scope ? pending.scope.project === scope.project
-      : "workspace" in pending.scope && "workspace" in scope ? pending.scope.workspace === scope.workspace : false;
-    if (pending.expiresAt <= now || pending.adminSession === adminSession && same ||
-        !(await adminKeyActive(pending.adminSession))) deviceAttempts.delete(id);
+  let stage = "config";
+  try {
+    const key = companyKey();
+    if (!key || !(await adminKeyActive(adminSession))) throw new DeviceLoginUnavailable();
+    stage = "scope";
+    const exists = "project" in scope
+      ? await db().query("SELECT 1 FROM projects WHERE id=$1", [scope.project])
+      : await db().query("SELECT 1 FROM workspaces WHERE id=$1", [scope.workspace]);
+    if (!exists.rowCount) throw new DeviceLoginUnavailable();
+    stage = "host";
+    const hostId = await chatgptHost(db());
+    stage = "registration";
+    const previous = connection ? {
+      ...("project" in scope
+        ? await chatgptRegistration(db(), key, scope.project, connection)
+        : await chatgptWorkspaceRegistration(db(), key, scope.workspace, connection)),
+      id: connection,
+    } : undefined;
+    if (previous && previous.hostId !== hostId) throw new DeviceLoginUnavailable();
+    stage = "openai";
+    const challenge = await requestDeviceCode(deviceClientId);
+    const now = Date.now();
+    for (const [id, pending] of deviceAttempts) {
+      const same = "project" in pending.scope && "project" in scope ? pending.scope.project === scope.project
+        : "workspace" in pending.scope && "workspace" in scope ? pending.scope.workspace === scope.workspace : false;
+      if (pending.expiresAt <= now || pending.adminSession === adminSession && same ||
+          !(await adminKeyActive(pending.adminSession))) deviceAttempts.delete(id);
+    }
+    if (deviceAttempts.size >= 32) throw new DeviceLoginUnavailable();
+    const expiresAt = now + deviceLifetime;
+    const id = randomBytes(32).toString("base64url");
+    deviceAttempts.set(id, { scope, locale, adminSession, hostId, clientId: deviceClientId, name, expiresAt, previous,
+      deviceAuthId: challenge.deviceAuthId, userCode: challenge.userCode, interval: challenge.interval });
+    return { id, verificationUrl: challenge.verificationUrl, userCode: challenge.userCode,
+      interval: challenge.interval, expiresAt };
+  } catch (error) {
+    if (error instanceof Error && !(error instanceof DeviceLoginUnavailable)) {
+      (error as Error & { stage?: string }).stage = stage;
+      console.error("ChatGPT device start failed at", stage, error);
+    }
+    throw error;
   }
-  if (deviceAttempts.size >= 32) throw new DeviceLoginUnavailable();
-  const expiresAt = now + deviceLifetime;
-  const id = randomBytes(32).toString("base64url");
-  deviceAttempts.set(id, { scope, locale, adminSession, hostId, clientId: deviceClientId, name, expiresAt, previous,
-    deviceAuthId: challenge.deviceAuthId, userCode: challenge.userCode, interval: challenge.interval });
-  return { id, verificationUrl: challenge.verificationUrl, userCode: challenge.userCode,
-    interval: challenge.interval, expiresAt };
 }
 
 export const startChatgptDevice = (project: string, locale: Locale, adminSession: string,
