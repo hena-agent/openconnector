@@ -14,7 +14,7 @@ const key = encryptionKey(process.env.CONNECTOR_ENCRYPTION_KEY);
 const host = process.env.HOST ?? "127.0.0.1";
 const llmOnly = process.env.CONNECTOR_LLM_ONLY === "1";
 const chatgptAllowed = chatgptProjects(process.env.CONNECTOR_CHATGPT_PLAN_PROJECTS);
-const loopback = host === "127.0.0.1" || host === "::1";
+const loopback = process.env.CONNECTOR_PUBLIC_GATEWAY !== "1" && (host === "127.0.0.1" || host === "::1");
 const s3 = llmOnly ? undefined : s3FromEnv(process.env);
 const byokReader = workerVaultReader(process.env);
 const pool = new pg.Pool({ connectionString });

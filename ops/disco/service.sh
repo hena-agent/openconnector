@@ -3,9 +3,7 @@ set -eu
 
 case "$1:${OPENCONNECTOR_SERVICE:-api}" in
   start:api)
-    unset MIGRATION_DATABASE_URL
-    export HOST=0.0.0.0 PORT=3000 CONNECTOR_LLM_ONLY=1
-    exec node apps/api/dist/src/server.js
+    exec node apps/api/web.mjs
     ;;
   start:admin)
     export ADMIN_BIND=0.0.0.0 ADMIN_PORT=3000

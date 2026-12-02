@@ -3,6 +3,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": ["CONNECTOR_CONSOLE_BASE_PATH"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
     "test": {

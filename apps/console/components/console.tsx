@@ -39,7 +39,7 @@ export function Shell({ locale, projects, project, active, children }: Localized
   const menu = labels(locale);
   return <div className="shell">
     <aside className="sidebar">
-      <a className="brand" href={`/${locale}`}><span className="brand-icon" aria-hidden="true">↳</span><span>OpenConnector<small>{t("운영 콘솔", "Admin console")}</small></span></a>
+      <Link className="brand" href={`/${locale}`}><span className="brand-icon" aria-hidden="true">↳</span><span>OpenConnector<small>{t("운영 콘솔", "Admin console")}</small></span></Link>
       <nav aria-label={t("사이드 메뉴", "Sidebar")}>
         <p className="kicker">{t("관리", "MANAGE")}</p>
         {sections.map((section) => {

@@ -73,6 +73,7 @@ export async function createApp(options: AppOptions) {
   const { pool } = options;
   const providers = options.providers ?? defaultProviders;
   const app = Fastify({
+    rewriteUrl: (request) => request.url?.replace(/^\/api(?=\/)/, "") ?? "/",
     logger: options.logger ?? false,
     logController: new LogController({ disableRequestLogging: true }),
     requestIdHeader: false,
