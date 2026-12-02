@@ -2,7 +2,7 @@ import { listCompanyConnections, listProjects, listWorkspaceConnections, project
 import { notFound, redirect } from "next/navigation";
 import { accessOnly, authenticated, canStoreCompany, configuredApiBase, db, environment, requireSession, validId, vault } from "../../../lib/server";
 import { isLocale, url } from "../../../lib/locale";
-import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash, WorkspaceConnections } from "../../../components/console";
+import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash, WorkspaceConnections, WorkspaceList } from "../../../components/console";
 import type { Section } from "../../../lib/locale";
 import { readUsageFilter } from "../../../lib/usage";
 import { localOAuthPreview } from "../../../lib/origin";
@@ -44,6 +44,11 @@ export default async function Page({ params, searchParams }: {
   if (!projects) redirect(url(locale, "settings"));
   if (group === "projects" && parts.length === 1) {
     return <Shell locale={locale} active="projects" projects={projects}>{flash}<Projects locale={locale} projects={projects} /></Shell>;
+  }
+  if (group === "workspaces" && parts.length === 1) {
+    return <Shell locale={locale} active="workspace-connections" projects={projects}>
+      <WorkspaceList locale={locale} projects={projects} />
+    </Shell>;
   }
   if (group === "workspaces" && id && validId(id) && view === "connections" && parts.length === 3) {
     const workspaceProjects = projects.filter((project) => project.workspace_id === id);
