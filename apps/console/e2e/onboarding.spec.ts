@@ -16,6 +16,9 @@ test("create a project, copy its quick start, and review a gateway request and b
   await page.getByLabel("Administrator token").fill(connector.token);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Create your first workspace" })).toBeVisible();
+  const sidebar = page.getByRole("navigation", { name: "Sidebar" });
+  await expect(sidebar.getByRole("link", { name: "Providers & models" })).toHaveAttribute("aria-current", "page");
+  await expect(sidebar.getByRole("link", { name: "Workspace connections" })).toHaveCount(0);
   await page.getByRole("button", { name: "Create default workspace" }).click();
   await expect(page.getByText("This workspace has no projects yet.")).toBeVisible();
   const addPanel = page.getByRole("region", { name: "Add a company connection" });
@@ -42,27 +45,20 @@ test("create a project, copy its quick start, and review a gateway request and b
   await expect(page.getByRole("button", { name: "Check setup" })).toHaveCount(0);
 
   const connectionPanel = page.getByRole("region", { name: "Provider connections" });
+  const configuredModels = page.getByRole("region", { name: "Configured models" });
   async function addConnection(provider: string, name: string, key: string) {
-    if (!(await addPanel.isVisible())) {
-      await connectionPanel.getByRole("link", { name: "Manage workspace connections" }).click();
-    }
-    const keyInput = addPanel.getByLabel(`${provider} API key`, { exact: true });
-    await addPanel.getByLabel("Connection name (optional)", { exact: true }).fill(name);
+    const keyInput = connectionPanel.getByLabel(`${provider} API key`, { exact: true });
+    await connectionPanel.getByLabel("Connection name (optional)", { exact: true }).fill(name);
     await keyInput.fill(key);
     if (provider === "OpenCode Go") {
-      await addPanel.getByRole("checkbox", { name: "I turned off Extra Usage in OpenCode Console." }).check();
+      await connectionPanel.getByRole("checkbox", { name: "I turned off Extra Usage in OpenCode Console." }).check();
     }
-    await addPanel.getByRole("button", { name: "Add connection" }).click();
-    await expect(savedConnections.getByText(name, { exact: true })).toBeVisible();
+    await connectionPanel.getByRole("button", { name: "Add connection" }).click();
+    await expect(connectionPanel.getByText(name, { exact: true })).toBeVisible();
     await expect(keyInput).toHaveValue("");
   }
-  async function returnToModels() {
-    await page.getByRole("link", { name: "Browser onboarding", exact: true }).click();
-    await expect(connectionPanel).toBeVisible();
-  }
   await expect(page.getByRole("button", { name: "Save model" })).toBeVisible();
-  await connectionPanel.getByRole("link", { name: "Manage workspace connections" }).click();
-  const primary = savedConnections.getByRole("listitem").filter({ hasText: "Primary text team" });
+  const primary = connectionPanel.getByRole("listitem").filter({ hasText: "Primary text team" });
   await expect(primary).toContainText("Key verified on save");
   await primary.getByText("Rotate API key", { exact: true }).click();
   await primary.getByLabel("New API key").fill("fixture-rejected-key");
@@ -70,7 +66,6 @@ test("create a project, copy its quick start, and review a gateway request and b
   await expect(page.getByRole("alert").filter({ hasText: "The provider rejected this API key" })).toBeVisible();
   await expect(primary).toContainText("Key verified on save");
   await addConnection("OpenAI", "Alternate text team", "fixture-other-company-key");
-  await returnToModels();
   await page.getByRole("combobox", { name: "Provider connection" }).click();
   await page.getByRole("option", { name: /^Primary text team/ }).click();
   await page.getByLabel("Provider model ID").fill(model);
@@ -83,17 +78,16 @@ test("create a project, copy its quick start, and review a gateway request and b
   await page.getByLabel("Cached input USD / M tokens (optional)").fill("0.5");
   await page.getByRole("button", { name: "Save model" }).click();
   await expect(page.getByText(`openai/${model}`, { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole("listitem").filter({ hasText: model })).toContainText("Primary text team");
+  await expect(configuredModels.getByRole("listitem").filter({ hasText: model })).toContainText("Primary text team");
   expect((await connector.activity()).storageChecks).toBe(0);
 
   await chooseProvider("OpenRouter");
   const routerKey = "fixture-openrouter-company-key";
   await addConnection("OpenRouter", "Router team", routerKey);
-  const routerConnection = savedConnections.getByRole("listitem").filter({ hasText: "Router team" });
+  const routerConnection = connectionPanel.getByRole("listitem").filter({ hasText: "Router team" });
   await expect(routerConnection).toContainText("Authentication unverified");
   await routerConnection.getByText("Rotate API key", { exact: true }).click();
   await expect(routerConnection.getByLabel("New API key", { exact: true })).toBeVisible();
-  await returnToModels();
   await page.getByLabel("Provider model ID").fill("fixture/router-text");
   await page.getByLabel("OpenRouter provider endpoint slug").fill("fixture/region");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
@@ -102,17 +96,16 @@ test("create a project, copy its quick start, and review a gateway request and b
   await page.getByLabel("Input USD / M tokens", { exact: true }).fill("1");
   await page.getByLabel("Output USD / M tokens", { exact: true }).fill("2");
   await page.getByRole("button", { name: "Save model" }).click();
-  const router = page.getByRole("listitem").filter({ hasText: "fixture/router-text" });
+  const router = configuredModels.getByRole("listitem").filter({ hasText: "fixture/router-text" });
   await expect(router).toContainText("Router team");
   expect(await page.content()).not.toContain(routerKey);
   await router.getByRole("button", { name: "Set as default" }).click();
   await expect(types.getByRole("link", { name: /^Text/ })).toContainText("openrouter/fixture/router-text");
-  await page.getByRole("listitem").filter({ hasText: model }).getByRole("button", { name: "Set as default" }).click();
+  await configuredModels.getByRole("listitem").filter({ hasText: model }).getByRole("button", { name: "Set as default" }).click();
   await expect(types.getByRole("link", { name: /^Text/ })).toContainText(`openai/${model}`);
 
   await chooseProvider("Anthropic");
   await addConnection("Anthropic", "Claude API key", "sk-ant-api03-fixture-key");
-  await returnToModels();
   await connectionPanel.getByText("Connect with workload identity (OAuth)", { exact: true }).click();
   await connectionPanel.getByLabel("OAuth connection name").fill("Claude workload");
   await connectionPanel.getByLabel("Workload profile").fill("test-profile");
@@ -122,21 +115,17 @@ test("create a project, copy its quick start, and review a gateway request and b
   await expect(page.getByText(/Supported models: gemini-3.5-flash-lite/)).toBeVisible();
   await expect(connectionPanel.getByText("Connect with workload identity (OAuth)", { exact: true })).toHaveCount(0);
   await addConnection("Gemini", "Gemini API key", "fixture-gemini-key");
-  await returnToModels();
 
   await chooseProvider("OpenCode Go");
   await expect(connectionPanel.getByText("x-opencode-session", { exact: true })).toBeVisible();
   await addConnection("OpenCode Go", "Go coding workspace", "oc_sk_fixture-go-key");
-  await returnToModels();
 
   await chooseProvider("DeepSeek");
   await expect(page.getByText(/Supported models: deepseek-flash/)).toBeVisible();
   await addConnection("DeepSeek", "DeepSeek team", "fixture-deepseek-key");
-  await returnToModels();
   await chooseProvider("Groq");
   await expect(page.getByText(/Supported models: llama-3.1-8b-instant/)).toBeVisible();
   await addConnection("Groq", "Groq team", "fixture-groq-key");
-  await returnToModels();
   await page.getByLabel("Provider model ID").fill("llama-3.3-70b-versatile");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
   await page.getByLabel("Context token limit").fill("1024");
@@ -144,7 +133,7 @@ test("create a project, copy its quick start, and review a gateway request and b
   await page.getByLabel("Input USD / M tokens", { exact: true }).fill("1");
   await page.getByLabel("Output USD / M tokens", { exact: true }).fill("2");
   await page.getByRole("button", { name: "Save model" }).click();
-  await expect(page.getByRole("listitem").filter({ hasText: "groq/llama-3.3-70b-versatile" })).toContainText("Groq team");
+  await expect(configuredModels.getByRole("listitem").filter({ hasText: "groq/llama-3.3-70b-versatile" })).toContainText("Groq team");
 
   await chooseProvider("Google Vertex AI");
   await expect(connectionPanel.getByLabel("Google Vertex AI API key")).toHaveCount(0);
@@ -155,13 +144,11 @@ test("create a project, copy its quick start, and review a gateway request and b
   await chooseProvider("Cerebras");
   await expect(page.getByText(/Supported models: qwen-3.8-27b/)).toBeVisible();
   await addConnection("Cerebras", "Cerebras team", "fixture-cerebras-key");
-  await returnToModels();
 
   await types.getByRole("link", { name: /^Image/ }).click();
   await chooseProvider("Seedream");
   await expect(connectionPanel.getByText("Primary text team", { exact: true })).toHaveCount(0);
   await addConnection("Seedream", "Image team", "fixture-image-company-key");
-  await returnToModels();
   await page.getByLabel("Provider model ID").fill("fixture-browser-image");
   await page.getByLabel("API alias").fill("image/browser");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
@@ -172,7 +159,6 @@ test("create a project, copy its quick start, and review a gateway request and b
   await types.getByRole("link", { name: /^Speech/ }).click();
   await chooseProvider("ElevenLabs");
   await addConnection("ElevenLabs", "Voice team", "fixture-voice-company-key");
-  await returnToModels();
   await page.getByLabel("Provider model ID").fill("fixture-browser-voice");
   await page.getByLabel("API alias").fill("voice/browser");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
@@ -238,6 +224,7 @@ test("create a project, copy its quick start, and review a gateway request and b
   await page.getByLabel("프로젝트 이름").fill("Second project");
   await page.getByRole("button", { name: "프로젝트 만들기" }).click();
   await expect(page.getByRole("heading", { name: "공급자 및 모델" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "공급자 연결" }).getByText("Primary text team", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "API 키", exact: true }).click();
   await expect(quickStart.getByRole("link", { name: "기본 모델 설정" })).toHaveCount(3);
   await expect(quickStart.locator("pre")).toHaveCount(0);
