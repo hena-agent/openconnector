@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { CompanyConnection, ConsoleRoute, ProjectSummary, UsageFilter, listWorkspaceConnections, projectDetails } from "@connector/api/console-store";
 import { isProviderId, qualifiedTextModelId, supportedModelIds, supportsWorkloadIdentity, type ProviderId } from "@connector/api/provider-catalog";
 import type { ConsoleEnvironment } from "@connector/api/console-environment";
-import { addProject, connectChatgpt, editWorkspaceConnection, login, logout, removeChatgptSession, renameProjectOAuthConnection, saveConnection, shareConnection, update } from "../lib/actions";
+import { addInitialWorkspace, addProject, connectChatgpt, editWorkspaceConnection, login, logout, removeChatgptSession, renameProjectOAuthConnection, saveConnection, shareConnection, update } from "../lib/actions";
 import { capabilities, capabilityLabels, dollars, isCapability, labels, providers, sections, url, words, workspaceConnectionsUrl, type Locale, type Section } from "../lib/locale";
 import IssueKey from "./issue-key";
 import { FilterPicker, LanguagePicker, ProjectSwitcher, ProviderPicker, WorkspacePicker } from "./pickers";
@@ -120,9 +120,10 @@ export function Login({ locale, error }: Localized & { error?: string }) {
     </section>
   </main>;
 }
-export function Projects({ locale, projects }: Localized & { projects: ProjectSummary[] }) {
+export function Projects({ locale, projects, workspaces, workspace }: Localized & {
+  projects: ProjectSummary[]; workspaces: string[]; workspace?: string;
+}) {
   const t = words(locale);
-  const workspaces = [...new Set(projects.map((p) => p.workspace_id))];
   return <><Title title={t("프로젝트", "Projects")} desc={t("프로젝트마다 모델, API 키, 예산을 따로 관리합니다.", "Manage models, API keys, and budgets separately for each project.")} />
     <div className="columns">
       <section className="panel"><h2>{t("프로젝트 목록", "Project list")}</h2>
@@ -131,30 +132,32 @@ export function Projects({ locale, projects }: Localized & { projects: ProjectSu
       </li>)}</ul> : <p className="empty">{t("프로젝트가 없습니다. 오른쪽에서 첫 프로젝트를 만드세요.", "No projects yet. Create your first project using the form.")}</p>}</section>
       <section className="panel" id="new-project"><h2>{t("새 프로젝트", "New project")}</h2><form action={addProject.bind(null, locale)} className="form">
         <label>{t("프로젝트 이름", "Project name")}<input name="name" maxLength={80} required /></label>
-        <WorkspacePicker locale={locale} workspaces={workspaces} />
+        <WorkspacePicker locale={locale} workspaces={workspaces} workspace={workspace} />
         <button className="primary">{t("프로젝트 만들기", "Create project")}</button>
       </form></section>
     </div></>;
 }
 
-export function WorkspaceList({ locale, projects }: Localized & { projects: ProjectSummary[] }) {
+export function WorkspaceList({ locale, projects, workspaces }: Localized & { projects: ProjectSummary[]; workspaces: string[] }) {
   const t = words(locale);
-  const workspaces = Map.groupBy(projects, (project) => project.workspace_id);
+  const members = Map.groupBy(projects, (project) => project.workspace_id);
   return <>
     <Title title={t("워크스페이스 연결", "Workspace connections")}
       desc={t("회사 API 키는 워크스페이스에 한 번 등록하고, 같은 워크스페이스의 프로젝트에서 골라 씁니다.",
         "Register company API keys once per workspace and select them in projects within that workspace.")} />
-    {workspaces.size ? <section className="panel">
+    {workspaces.length ? <section className="panel">
       <h2>{t("워크스페이스 선택", "Choose a workspace")}</h2>
-      <ul className="rows">{[...workspaces].map(([id, members]) => <li key={id}>
-        <span><code>{short(id)}</code> · {members.map(nameOf).join(", ")}</span>
+      <ul className="rows">{workspaces.map((id) => <li key={id}>
+        <span><code>{short(id)}</code> · {members.get(id)?.map(nameOf).join(", ") || t("프로젝트 없음", "No projects")}</span>
         <Link href={workspaceConnectionsUrl(locale, id)}>{t("연결 관리", "Manage connections")}</Link>
       </li>)}</ul>
     </section> : <section className="panel">
-      <h2>{t("먼저 프로젝트를 만드세요", "Create your first project")}</h2>
-      <p>{t("첫 프로젝트를 만들면 워크스페이스도 생성됩니다. 그 워크스페이스에 회사 API 키를 등록할 수 있습니다.",
-        "Creating your first project also creates its workspace. You can then register company API keys there.")}</p>
-      <Link href={`${url(locale, "projects")}#new-project`}>{t("프로젝트 만들기", "Create a project")}</Link>
+      <h2>{t("첫 워크스페이스를 만들어 시작하세요", "Create your first workspace")}</h2>
+      <p>{t("회사 API 키를 등록한 뒤, 이 워크스페이스에 프로젝트를 추가할 수 있습니다.",
+        "Register your company API keys, then add projects to this workspace.")}</p>
+      <form action={addInitialWorkspace.bind(null, locale)}>
+        <button className="primary">{t("기본 워크스페이스 만들기", "Create default workspace")}</button>
+      </form>
     </section>}
   </>;
 }
@@ -256,9 +259,10 @@ export function WorkspaceConnections({ locale, workspace, projects, company, con
           </>}
         </section>
         <section className="panel"><h2>{t("프로젝트별 모델 설정", "Configure project models")}</h2>
-          <ul className="rows">{projects.map((project) => <li key={project.id}>
+          {projects.length ? <ul className="rows">{projects.map((project) => <li key={project.id}>
             <Link href={`${url(locale, "providers", project.id)}?type=${provider.capability}&provider=${provider.id}`}>{nameOf(project)}</Link>
-          </li>)}</ul>
+          </li>)}</ul> : <p className="empty">{t("이 워크스페이스에 프로젝트가 아직 없습니다.", "This workspace has no projects yet.")}</p>}
+          <Link href={`${url(locale, "projects")}?workspace=${workspace}#new-project`}>{t("프로젝트 추가", "Add a project")}</Link>
         </section>
       </div>
     </div>

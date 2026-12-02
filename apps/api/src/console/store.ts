@@ -85,6 +85,25 @@ export async function listProjects(pool: Pool) {
   return (await pool.query<ProjectSummary>(`${projectSelect} ORDER BY p.workspace_id,p.id`)).rows;
 }
 
+export async function listWorkspaces(pool: Pool) {
+  return (await pool.query<{ id: string }>("SELECT id FROM workspaces ORDER BY id")).rows.map(({ id }) => id);
+}
+
+async function insertWorkspace(client: PoolClient, id: string) {
+  await client.query("INSERT INTO workspaces (id,monthly_budget_microusd) VALUES ($1,25000000)", [id]);
+}
+
+export async function createInitialWorkspace(pool: Pool) {
+  return transaction(pool, async (client) => {
+    await lockWorkspace(client, "initial workspace");
+    const { rows: [existing] } = await client.query<{ id: string }>("SELECT id FROM workspaces ORDER BY id LIMIT 1");
+    if (existing) return existing.id;
+    const id = randomUUID();
+    await insertWorkspace(client, id);
+    return id;
+  });
+}
+
 export interface CompanyConnection {
   id: string;
   provider: ProviderId;
@@ -332,7 +351,7 @@ export async function createProject(pool: Pool, name: string, parent: string | n
       await lockWorkspace(client, parent);
       if (!(await client.query("SELECT 1 FROM workspaces WHERE id=$1", [parent])).rowCount) throw new ConsoleNotFound();
     } else {
-      await client.query("INSERT INTO workspaces (id,monthly_budget_microusd) VALUES ($1,25000000)", [workspace]);
+      await insertWorkspace(client, workspace);
     }
     await client.query("INSERT INTO projects (id,workspace_id,monthly_budget_microusd,name) VALUES ($1,$2,10000000,$3)", [id, workspace, name]);
     await audit(client, id, "project_created", id);

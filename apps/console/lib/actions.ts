@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import {
   activateByok, changeConnection, CompanyKeyRequired, CompanyKeyUnavailable, ConsoleNotFound,
-  createProject, DefaultByokLocked, deleteCompanyModel, issueProjectKey, ModelConflict, renameCompanyConnection, renameProject, revokeProjectKey,
+  createInitialWorkspace, createProject, DefaultByokLocked, deleteCompanyModel, issueProjectKey, ModelConflict, renameCompanyConnection, renameProject, revokeProjectKey,
   saveCompanyConnection, saveCompanyModel, saveWorkspaceConnection, selectDefaultModel, shareCompanyConnection,
   SharedCompanyConnection, StaleConnection, updateBudget, VaultUnavailable, type CompanyModelForm,
 } from "@connector/api/console-store";
@@ -145,6 +145,16 @@ export async function addProject(locale: Locale, form: FormData) {
   }
   revalidatePath(`/${locale}/projects`);
   redirect(`${url(locale, "providers", project)}?notice=project-created`);
+}
+
+export async function addInitialWorkspace(locale: Locale) {
+  await requireSession(localeOf(locale));
+  let workspace: string;
+  try {
+    workspace = await createInitialWorkspace(db());
+  } catch (error) { redirect(`${workspaceConnectionsUrl(locale)}?error=${reason(error)}`); }
+  revalidatePath(`/${locale}`, "layout");
+  redirect(workspaceConnectionsUrl(locale, workspace));
 }
 
 type Mutation = "rename" | "save-model" | "delete-model" | "default-model" | "revoke-key" | "budget" | "byok-connect" | "byok-disable" | "use-company";

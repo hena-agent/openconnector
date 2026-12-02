@@ -6,7 +6,7 @@ import pg from "pg";
 import { createApp } from "../src/app.js";
 import { migrate } from "../src/bootstrap.js";
 import {
-  ConsoleNotFound, createProject, issueProjectKey, listCompanyConnections, listWorkspaceConnections, projectDetails,
+  ConsoleNotFound, createInitialWorkspace, createProject, issueProjectKey, listCompanyConnections, listWorkspaceConnections, listWorkspaces, projectDetails,
   renameCompanyConnection, saveCompanyConnection, saveCompanyModel, saveWorkspaceConnection, shareCompanyConnection, StaleConnection,
 } from "../src/console/store.js";
 import type { AssetStore } from "../src/media/assets.js";
@@ -58,7 +58,10 @@ test("console setup provisions one key for text, image, and speech, and shows th
   await migrate(pool);
 
   // These are the same persistence operations used by the Next.js server actions.
-  const project = await createProject(pool, "First project", null);
+  const [initial, repeated] = await Promise.all([createInitialWorkspace(pool), createInitialWorkspace(pool)]);
+  assert.equal(initial, repeated);
+  assert.deepEqual(await listWorkspaces(pool), [initial]);
+  const project = await createProject(pool, "First project", initial);
   const common = { modelId: null, priceVersion: "fixture-v1", providerKey: null };
   const textConnection = await saveCompanyConnection(pool, project, key, {
     provider: "openai", name: "Text team", providerKey: "fixture-text-company-key",
