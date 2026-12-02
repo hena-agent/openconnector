@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createServer, request } from "node:http";
 import { pipeline } from "node:stream";
 import { createRemoteJWKSet, jwtVerify } from "jose";
@@ -8,16 +9,19 @@ const adminPort = 3040;
 const adminOrigin = process.env.ADMIN_ORIGIN;
 const accessIssuer = process.env.ADMIN_ACCESS_ISSUER;
 const accessAudience = process.env.ADMIN_ACCESS_AUDIENCE;
+const adminToken = process.env.CONNECTOR_ADMIN_TOKEN;
 const adminEnabled = Boolean(accessIssuer || accessAudience);
 const adminHost = adminEnabled ? new URL(adminOrigin).host : undefined;
 if (adminEnabled && (!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(accessIssuer ?? "") ||
     !/^[a-f0-9]{64}$/.test(accessAudience ?? "") || `https://${adminHost}` !== adminOrigin ||
-    !process.env.ADMIN_DATABASE_URL || !/^[a-f0-9]{64}$/i.test(process.env.CONNECTOR_ADMIN_TOKEN ?? ""))) {
+    !process.env.ADMIN_DATABASE_URL || (adminToken && !/^[a-f0-9]{64}$/i.test(adminToken)))) {
   throw new Error("Invalid Disco admin origin, Cloudflare Access settings, or admin credentials");
 }
 const signingKeys = adminEnabled
   ? createRemoteJWKSet(new URL("/cdn-cgi/access/certs", accessIssuer))
   : undefined;
+// Only the Access proxy and the loopback console share this per-start secret.
+const accessProxySecret = adminEnabled && !adminToken ? randomBytes(32).toString("hex") : undefined;
 
 async function allowed(req) {
   const assertion = req.headers["cf-access-jwt-assertion"];
@@ -50,11 +54,13 @@ const server = createServer(async (req, res) => {
   }
   const headers = { ...req.headers };
   delete headers["cf-access-jwt-assertion"];
+  delete headers["x-connector-admin-access"];
   delete headers["transfer-encoding"];
   delete headers.connection;
   if (admin) {
     headers["x-forwarded-host"] = adminHost;
     headers["x-forwarded-proto"] = "https";
+    if (accessProxySecret) headers["x-connector-admin-access"] = accessProxySecret;
   } else {
     delete headers.cookie;
   }
@@ -87,7 +93,8 @@ if (adminEnabled) {
     ADMIN_ORIGIN: adminOrigin, ADMIN_PORT: String(adminPort), ADMIN_BIND: "127.0.0.1",
     ADMIN_DATABASE_URL: process.env.ADMIN_DATABASE_URL,
     ADMIN_GATEWAY_ORIGIN: process.env.ADMIN_GATEWAY_ORIGIN ?? `${adminOrigin}/api`,
-    CONNECTOR_ADMIN_TOKEN: process.env.CONNECTOR_ADMIN_TOKEN,
+    CONNECTOR_ADMIN_TOKEN: adminToken,
+    ADMIN_ACCESS_PROXY_SECRET: accessProxySecret,
     CONNECTOR_ADMIN_COMPANY_KEY: process.env.CONNECTOR_ADMIN_COMPANY_KEY,
     BYOK_VAULT_URL: process.env.BYOK_VAULT_URL, BYOK_VAULT_WRAP_TOKEN: process.env.BYOK_VAULT_WRAP_TOKEN,
   };

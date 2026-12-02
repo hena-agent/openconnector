@@ -1,6 +1,6 @@
 import { listCompanyConnections, listProjects, projectDetails, ConsoleNotFound } from "@connector/api/console-store";
 import { notFound, redirect } from "next/navigation";
-import { authenticated, canStoreCompany, configuredApiBase, db, environment, requireSession, validId, vault } from "../../../lib/server";
+import { accessOnly, authenticated, canStoreCompany, configuredApiBase, db, environment, requireSession, validId, vault } from "../../../lib/server";
 import { isLocale, url } from "../../../lib/locale";
 import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash } from "../../../components/console";
 import type { Section } from "../../../lib/locale";
@@ -21,6 +21,7 @@ export default async function Page({ params, searchParams }: {
   const [group, id, view] = parts;
   if (group === "login" && parts.length === 1) {
     if (await authenticated()) redirect(`/${locale}`);
+    if (accessOnly()) notFound();
     return <Login locale={locale} error={one(query.error)} />;
   }
   await requireSession(locale);

@@ -13,7 +13,6 @@ if (mode === "dev" && existsSync(local)) {
   process.env.CONNECTOR_ADMIN_COMPANY_KEY ??= gateway.CONNECTOR_ENCRYPTION_KEY ?? "";
   process.env.ADMIN_GATEWAY_PORT ??= gateway.PORT ?? "3000";
 }
-if (!process.env.CONNECTOR_ADMIN_TOKEN?.trim()) throw new Error("Set CONNECTOR_ADMIN_TOKEN in .env.admin");
 if (!(process.env.ADMIN_DATABASE_URL || process.env.DATABASE_URL)) throw new Error("Set ADMIN_DATABASE_URL in .env.admin");
 if (process.env.CONNECTOR_ADMIN_COMPANY_KEY && !/^[0-9a-f]{64}$/i.test(process.env.CONNECTOR_ADMIN_COMPANY_KEY)) {
   throw new Error("CONNECTOR_ADMIN_COMPANY_KEY must be 32 hex-encoded bytes");
@@ -21,6 +20,14 @@ if (process.env.CONNECTOR_ADMIN_COMPANY_KEY && !/^[0-9a-f]{64}$/i.test(process.e
 const port = Number(process.env.ADMIN_PORT || 3040);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid ADMIN_PORT");
 const bind = process.env.ADMIN_BIND || "127.0.0.1";
+const proxySecret = process.env.ADMIN_ACCESS_PROXY_SECRET;
+if (proxySecret && (mode !== "start" || bind !== "127.0.0.1" || !process.env.ADMIN_ORIGIN ||
+    !/^[a-f0-9]{64}$/.test(proxySecret))) {
+  throw new Error("Access-only admin requires a loopback production console with ADMIN_ORIGIN");
+}
+if (!proxySecret && !process.env.CONNECTOR_ADMIN_TOKEN?.trim()) {
+  throw new Error("Set CONNECTOR_ADMIN_TOKEN in .env.admin");
+}
 if (bind !== "127.0.0.1" && (bind !== "0.0.0.0" || mode !== "start" ||
     !/^[a-f0-9]{64}$/i.test(process.env.CONNECTOR_ADMIN_TOKEN))) {
   throw new Error("Container admin requires start mode and a 32-byte hex admin token");
