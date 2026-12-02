@@ -20,6 +20,8 @@ const globalState = globalThis as typeof globalThis & {
 const attempts = globalState.connectorChatgptAttempts ??= new Map();
 const deviceAttempts = globalState.connectorChatgptDeviceAttempts ??= new Map();
 const deviceLifetime = 15 * 60_000;
+// Device OAuth does not carry a dynamic-agent host; keep a stable local scope.
+const deviceHost = "urn:uuid:00000000-0000-4000-8000-000000000000";
 export const consoleHost = () => new URL(localAdminOrigin()).host;
 export const callbackHost = localCallbackHost;
 export class DeviceLoginUnavailable extends Error {}
@@ -84,8 +86,6 @@ async function startDevice(scope: DeviceScope, locale: Locale, adminSession: str
       ? await db().query("SELECT 1 FROM projects WHERE id=$1", [scope.project])
       : await db().query("SELECT 1 FROM workspaces WHERE id=$1", [scope.workspace]);
     if (!exists.rowCount) throw new DeviceLoginUnavailable();
-    stage = "host";
-    const hostId = await chatgptHost(db());
     stage = "registration";
     const previous = connection ? {
       ...("project" in scope
@@ -93,7 +93,7 @@ async function startDevice(scope: DeviceScope, locale: Locale, adminSession: str
         : await chatgptWorkspaceRegistration(db(), key, scope.workspace, connection)),
       id: connection,
     } : undefined;
-    if (previous && previous.hostId !== hostId) throw new DeviceLoginUnavailable();
+    const hostId = previous?.hostId ?? deviceHost;
     stage = "openai";
     const challenge = await requestDeviceCode(deviceClientId);
     const now = Date.now();
