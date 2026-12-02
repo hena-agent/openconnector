@@ -1,7 +1,7 @@
-import { listCompanyConnections, listProjects, listWorkspaceConnections, projectDetails, ConsoleNotFound } from "@connector/api/console-store";
+import { listCompanyConnections, listProjects, listWorkspaceConnections, listWorkspaces, projectDetails, ConsoleNotFound } from "@connector/api/console-store";
 import { notFound, redirect } from "next/navigation";
 import { accessOnly, authenticated, canStoreCompany, configuredApiBase, db, environment, requireSession, validId, vault } from "../../../lib/server";
-import { isLocale, url } from "../../../lib/locale";
+import { isLocale, url, workspaceConnectionsUrl } from "../../../lib/locale";
 import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash, WorkspaceConnections, WorkspaceList } from "../../../components/console";
 import type { Section } from "../../../lib/locale";
 import { readUsageFilter } from "../../../lib/usage";
@@ -29,7 +29,9 @@ export default async function Page({ params, searchParams }: {
   if (!group) {
     if (!projects) redirect(url(locale, "settings"));
     const first = projects[0]?.id;
-    redirect(url(locale, first ? "overview" : "projects", first));
+    if (first) redirect(url(locale, "overview", first));
+    const workspaces = await listWorkspaces(db());
+    redirect(workspaceConnectionsUrl(locale, workspaces.length === 1 ? workspaces[0] : undefined));
   }
   const company = canStoreCompany();
   const byok = Boolean(vault());
@@ -43,16 +45,21 @@ export default async function Page({ params, searchParams }: {
   }
   if (!projects) redirect(url(locale, "settings"));
   if (group === "projects" && parts.length === 1) {
-    return <Shell locale={locale} active="projects" projects={projects}>{flash}<Projects locale={locale} projects={projects} /></Shell>;
+    const workspaces = await listWorkspaces(db());
+    if (!workspaces.length) redirect(workspaceConnectionsUrl(locale));
+    const workspace = workspaces.find((id) => id === query.workspace);
+    return <Shell locale={locale} active="projects" projects={projects} workspace={workspace}>
+      {flash}<Projects locale={locale} projects={projects} workspaces={workspaces} workspace={workspace} />
+    </Shell>;
   }
   if (group === "workspaces" && parts.length === 1) {
     return <Shell locale={locale} active="workspace-connections" projects={projects}>
-      <WorkspaceList locale={locale} projects={projects} />
+      {flash}<WorkspaceList locale={locale} projects={projects} workspaces={await listWorkspaces(db())} />
     </Shell>;
   }
   if (group === "workspaces" && id && validId(id) && view === "connections" && parts.length === 3) {
+    if (!(await listWorkspaces(db())).includes(id)) notFound();
     const workspaceProjects = projects.filter((project) => project.workspace_id === id);
-    if (!workspaceProjects.length) notFound();
     return <Shell locale={locale} active="workspace-connections" workspace={id} projects={projects}>
       {flash}<WorkspaceConnections locale={locale} workspace={id} projects={workspaceProjects} selected={one(query.provider)}
         company={company} connections={await listWorkspaceConnections(db(), id)} />

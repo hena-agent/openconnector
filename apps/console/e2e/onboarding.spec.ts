@@ -15,10 +15,16 @@ test("create a project, copy its quick start, and review a gateway request and b
   await expect(language).toBeFocused();
   await page.getByLabel("Administrator token").fill(connector.token);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Workspace connections", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Create your first project" })).toBeVisible();
-  await page.getByRole("link", { name: "Create a project" }).click();
+  await expect(page.getByRole("heading", { name: "Create your first workspace" })).toBeVisible();
+  await page.getByRole("button", { name: "Create default workspace" }).click();
+  await expect(page.getByText("This workspace has no projects yet.")).toBeVisible();
+  const addPanel = page.getByRole("region", { name: "Add a company connection" });
+  const savedConnections = page.getByRole("region", { name: "Saved connections" });
+  await addPanel.getByLabel("Connection name (optional)").fill("Primary text team");
+  await addPanel.getByLabel("OpenAI API key", { exact: true }).fill(providerKey);
+  await addPanel.getByRole("button", { name: "Add connection" }).click();
+  await expect(savedConnections.getByText("Primary text team", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Add a project" }).click();
   await page.getByLabel("Project name").fill("Browser onboarding");
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page.getByRole("heading", { name: "Providers & models" })).toBeVisible();
@@ -36,8 +42,6 @@ test("create a project, copy its quick start, and review a gateway request and b
   await expect(page.getByRole("button", { name: "Check setup" })).toHaveCount(0);
 
   const connectionPanel = page.getByRole("region", { name: "Provider connections" });
-  const addPanel = page.getByRole("region", { name: "Add a company connection" });
-  const savedConnections = page.getByRole("region", { name: "Saved connections" });
   async function addConnection(provider: string, name: string, key: string) {
     if (!(await addPanel.isVisible())) {
       await connectionPanel.getByRole("link", { name: "Manage workspace connections" }).click();
@@ -56,8 +60,8 @@ test("create a project, copy its quick start, and review a gateway request and b
     await page.getByRole("link", { name: "Browser onboarding", exact: true }).click();
     await expect(connectionPanel).toBeVisible();
   }
-  await expect(page.getByRole("button", { name: "Save model" })).toHaveCount(0);
-  await addConnection("OpenAI", "Primary text team", providerKey);
+  await expect(page.getByRole("button", { name: "Save model" })).toBeVisible();
+  await connectionPanel.getByRole("link", { name: "Manage workspace connections" }).click();
   const primary = savedConnections.getByRole("listitem").filter({ hasText: "Primary text team" });
   await expect(primary).toContainText("Key verified on save");
   await primary.getByText("Rotate API key", { exact: true }).click();

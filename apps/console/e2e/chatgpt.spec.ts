@@ -8,6 +8,8 @@ test("connects ChatGPT, saves a model, and manages the same connection from Open
   await expect(page).toHaveTitle("OpenConnector");
   await page.getByLabel("Administrator token").fill(connector.token);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "Create default workspace" }).click();
+  await page.getByRole("link", { name: "Add a project" }).click();
   await page.getByLabel("Project name").fill("OAuth browser onboarding");
   await page.getByRole("button", { name: "Create project" }).click();
   await page.getByRole("link", { name: "ChatGPT sign-in" }).click();
