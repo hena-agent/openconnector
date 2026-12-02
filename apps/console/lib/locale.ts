@@ -13,7 +13,8 @@ export function url(locale: Locale, section: Section, project?: string) {
   return project ? `/${locale}/projects/${project}${section === "overview" ? "" : `/${section}`}` : `/${locale}/projects`;
 }
 
-export const workspaceConnectionsUrl = (locale: Locale, workspace: string) => `/${locale}/workspaces/${workspace}/connections`;
+export const workspaceConnectionsUrl = (locale: Locale, workspace?: string) =>
+  workspace ? `/${locale}/workspaces/${workspace}/connections` : `/${locale}/workspaces`;
 
 export function dollars(value: string | bigint, display = true) {
   const amount = BigInt(value);

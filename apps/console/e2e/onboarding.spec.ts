@@ -16,6 +16,9 @@ test("create a project, copy its quick start, and review a gateway request and b
   await page.getByLabel("Administrator token").fill(connector.token);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Workspace connections", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Create your first project" })).toBeVisible();
+  await page.getByRole("link", { name: "Create a project" }).click();
   await page.getByLabel("Project name").fill("Browser onboarding");
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page.getByRole("heading", { name: "Providers & models" })).toBeVisible();

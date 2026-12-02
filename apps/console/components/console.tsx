@@ -51,10 +51,10 @@ export function Shell({ locale, projects, project, workspace, active, children }
             : <Link className="nav-item" key={section} href={url(locale, section, project)} aria-current={active === section ? "page" : undefined}>
               <Icon name={section} />{menu[section]}</Link>;
         })}
-        {workspaceId && <Link className="nav-item" href={workspaceConnectionsUrl(locale, workspaceId)}
+        <Link className="nav-item" href={workspaceConnectionsUrl(locale, workspaceId)}
           aria-current={active === "workspace-connections" ? "page" : undefined}>
           <Icon name="providers" />{t("워크스페이스 연결", "Workspace connections")}
-        </Link>}
+        </Link>
       </nav>
       <p className="sidebar-footer"><i />{t("로컬 전용", "Local only")}</p>
     </aside>
@@ -129,12 +129,34 @@ export function Projects({ locale, projects }: Localized & { projects: ProjectSu
       {projects.length ? <ul className="rows">{projects.map((p) => <li key={p.id}><Link href={url(locale,"overview",p.id)}>{nameOf(p)}</Link>
         <Link href={workspaceConnectionsUrl(locale, p.workspace_id)}>{t("워크스페이스 연결", "Workspace connections")} · <code>{short(p.workspace_id)}</code></Link>
       </li>)}</ul> : <p className="empty">{t("프로젝트가 없습니다. 오른쪽에서 첫 프로젝트를 만드세요.", "No projects yet. Create your first project using the form.")}</p>}</section>
-      <section className="panel"><h2>{t("새 프로젝트", "New project")}</h2><form action={addProject.bind(null, locale)} className="form">
+      <section className="panel" id="new-project"><h2>{t("새 프로젝트", "New project")}</h2><form action={addProject.bind(null, locale)} className="form">
         <label>{t("프로젝트 이름", "Project name")}<input name="name" maxLength={80} required /></label>
         <WorkspacePicker locale={locale} workspaces={workspaces} />
         <button className="primary">{t("프로젝트 만들기", "Create project")}</button>
       </form></section>
     </div></>;
+}
+
+export function WorkspaceList({ locale, projects }: Localized & { projects: ProjectSummary[] }) {
+  const t = words(locale);
+  const workspaces = Map.groupBy(projects, (project) => project.workspace_id);
+  return <>
+    <Title title={t("워크스페이스 연결", "Workspace connections")}
+      desc={t("회사 API 키는 워크스페이스에 한 번 등록하고, 같은 워크스페이스의 프로젝트에서 골라 씁니다.",
+        "Register company API keys once per workspace and select them in projects within that workspace.")} />
+    {workspaces.size ? <section className="panel">
+      <h2>{t("워크스페이스 선택", "Choose a workspace")}</h2>
+      <ul className="rows">{[...workspaces].map(([id, members]) => <li key={id}>
+        <span><code>{short(id)}</code> · {members.map(nameOf).join(", ")}</span>
+        <Link href={workspaceConnectionsUrl(locale, id)}>{t("연결 관리", "Manage connections")}</Link>
+      </li>)}</ul>
+    </section> : <section className="panel">
+      <h2>{t("먼저 프로젝트를 만드세요", "Create your first project")}</h2>
+      <p>{t("첫 프로젝트를 만들면 워크스페이스도 생성됩니다. 그 워크스페이스에 회사 API 키를 등록할 수 있습니다.",
+        "Creating your first project also creates its workspace. You can then register company API keys there.")}</p>
+      <Link href={`${url(locale, "projects")}#new-project`}>{t("프로젝트 만들기", "Create a project")}</Link>
+    </section>}
+  </>;
 }
 function remaining(limit: string, calculated: string, reserved: string) {
   const result = BigInt(limit) - BigInt(calculated) - BigInt(reserved);
