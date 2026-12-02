@@ -16,6 +16,7 @@ export function ChatGPTDeviceLogin({ locale, project, workspace, connection, req
   const id = useId();
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [stage, setStage] = useState<string>();
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
@@ -49,12 +50,16 @@ export function ChatGPTDeviceLogin({ locale, project, workspace, connection, req
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setFailure(null);
+    setStage(undefined);
     startTransition(async () => {
       const result = workspace
         ? await beginWorkspaceChatgptDevice(locale, workspace, form)
         : await beginChatgptDevice(locale, project!, form);
       if (result.status === "ready") setChallenge(result);
-      else setFailure(result.status);
+      else {
+        setFailure(result.status);
+        setStage(result.status === "failed" ? result.stage : undefined);
+      }
     });
   }}>
     {failure && <p className="alert" role="alert">{failure === "unavailable"
@@ -62,7 +67,8 @@ export function ChatGPTDeviceLogin({ locale, project, workspace, connection, req
         "Device code sign-in could not start. Check that device code login is allowed for your ChatGPT account or workspace. Connect once with the browser, then try again.")
       : failure === "expired"
         ? t("기기 코드가 만료되었거나 취소되었습니다. 새 코드를 받으세요.", "The device code expired or was canceled. Request a new code.")
-        : t("ChatGPT 기기 코드 연결을 완료하지 못했습니다. 잠시 후 다시 시도하세요.", "Could not complete device code sign-in with ChatGPT. Try again in a moment.")}</p>}
+        : t("ChatGPT 기기 코드 연결을 완료하지 못했습니다. 잠시 후 다시 시도하세요.", "Could not complete device code sign-in with ChatGPT. Try again in a moment.")}
+        {stage ? ` (${stage})` : ""}</p>}
     {connection && <input type="hidden" name="connection_id" value={connection} />}
     {!connection && <>
       <label htmlFor={`${id}-name`}>{t("기기 코드 연결 이름 (선택)", "Device sign-in name (optional)")}
