@@ -244,17 +244,56 @@ function WorkspaceConnectionActions({ locale, workspace, company, connection, pr
   </>;
 }
 
-export function WorkspaceConnections({ locale, workspace, company, connections, selected }: Localized & {
-  workspace: string; company: boolean; selected?: string;
+function CapabilityTabs({ locale, path, active, routes }: Localized & {
+  path: string; active: Data["routes"][number]["capability"]; routes?: Data["routes"];
+}) {
+  const t = words(locale);
+  const names = capabilityLabels(locale);
+  return <nav className="capability-menu" aria-label={t("기능 유형", "Capability types")}>
+    {capabilities.map((entry) => <Link key={entry} href={`${path}?type=${entry}`} aria-current={active === entry ? "page" : undefined}>
+      <strong>{names[entry]}</strong>
+      {routes && <small>{routes.find((route) => route.capability === entry && route.is_default)?.alias ??
+        t("기본 모델 미설정", "No default model")}</small>}
+    </Link>)}
+  </nav>;
+}
+
+function OpenAIAuthTabs({ locale, typePath, plan }: Localized & { typePath: string; plan: boolean }) {
+  const t = words(locale);
+  return <nav className="auth-methods" aria-label={t("OpenAI 인증 방식", "OpenAI authentication")}>
+    <Link aria-current={!plan ? "page" : undefined} href={`${typePath}&provider=openai`}>{t("OpenAI API 키", "OpenAI API key")}</Link>
+    <Link aria-current={plan ? "page" : undefined} href={`${typePath}&provider=openai&auth=chatgpt`}>{t("ChatGPT로 로그인", "ChatGPT sign-in")}</Link>
+  </nav>;
+}
+
+function chatgptPreviewNotice(locale: Locale) {
+  return words(locale)("ChatGPT OAuth 연결과 사용은 로컬 콘솔에서만 지원됩니다.",
+    "Connecting and using ChatGPT OAuth is supported only in the local console.");
+}
+
+export function WorkspaceConnections({ locale, workspace, company, connections, selected, type, allowChatgptPreview }: Localized & {
+  workspace: string; company: boolean; selected?: string; type?: string; allowChatgptPreview: boolean;
   connections: Awaited<ReturnType<typeof listWorkspaceConnections>>;
 }) {
   const t = words(locale);
   const path = workspaceConnectionsUrl(locale, workspace);
-  const available = Object.values(providers).filter(({ id }) => id !== "openai-chatgpt" && id !== "google-vertex");
-  const provider = available.find(({ id }) => id === selected) ?? providers.openai;
+  const selectedProvider = selected && isProviderId(selected) ? providers[selected] : undefined;
+  const capability = type && isCapability(type) ? type : selectedProvider?.capability ?? "chat";
+  const available = Object.values(providers).filter(({ id, capability: kind }) => id !== "openai-chatgpt" && kind === capability);
+  const provider = selectedProvider?.capability === capability ? selectedProvider : available[0];
+  const plan = provider.id === "openai-chatgpt";
+  const vertex = provider.id === "google-vertex";
+  const typePath = `${path}?type=${capability}`;
   return <>
     <Title title={labels(locale).providers} tag={`${t("워크스페이스", "WORKSPACE")} · ${short(workspace)}`}
       desc={t("회사 API 키를 한 번 등록하고, 각 프로젝트에서 사용할 연결을 선택합니다.", "Register a company API key once, then select the connection in each project.")} />
+    <CapabilityTabs locale={locale} path={path} active={capability} />
+    <section className="panel capability-scope">
+      <h2>{t("공급자 선택", "Choose a provider")}</h2>
+      <ProviderPicker locale={locale} current={plan ? "openai" : provider.id}
+        options={available.map(({ id, name }) => ({ id, label: name, href: `${typePath}&provider=${id}` }))} />
+    </section>
+    {(provider.id === "openai" || plan) && <OpenAIAuthTabs locale={locale} typePath={typePath} plan={plan} />}
     <div className="columns">
       <section className="panel" aria-labelledby="workspace-connections-title">
         <h2 id="workspace-connections-title">{t("저장된 연결", "Saved connections")}</h2>
@@ -267,13 +306,17 @@ export function WorkspaceConnections({ locale, workspace, company, connections, 
       </section>
       <div className="provider-side">
         <section className="panel" aria-labelledby="add-workspace-connection">
-          <h2 id="add-workspace-connection">{t("회사 연결 추가", "Add a company connection")}</h2>
-          {!company ? <p className="help">{t("연결을 저장하려면 먼저 암호화 키를 설정하세요.", "Configure the encryption key before saving connections.")}</p> : <>
-            <ProviderPicker locale={locale} current={provider.id} options={available.map(({ id, name }) => ({ id, label: name, href: `${path}?provider=${id}` }))} />
-            <WorkspaceKeyForm key={provider.id} locale={locale} workspace={workspace} provider={provider.id} />
-          </>}
+          <h2 id="add-workspace-connection">{plan || vertex ? provider.name : t("회사 연결 추가", "Add a company connection")}</h2>
+          {plan ? <p className="help">{allowChatgptPreview
+            ? t("프로젝트를 추가한 후 ChatGPT 계정을 연결하세요.", "Add a project before connecting a ChatGPT account.")
+            : chatgptPreviewNotice(locale)}</p>
+            : vertex ? <p className="help">{t("프로젝트를 추가한 후 서버에 설정된 워크로드 ID로 연결하세요.",
+              "Add a project before connecting a server-configured workload identity.")}</p>
+            : !company ? <p className="help">{t("연결을 저장하려면 먼저 암호화 키를 설정하세요.", "Configure the encryption key before saving connections.")}</p>
+            : <WorkspaceKeyForm key={provider.id} locale={locale} workspace={workspace} provider={provider.id} />}
         </section>
-        <section className="panel"><h2>{t("프로젝트별 모델 설정", "Configure project models")}</h2>
+        <section className="panel"><h2>{t("모델", "Models")}</h2>
+          {supportedModelIds(provider.id) && <p className="help">{t("지원 모델", "Supported models")}: {supportedModelIds(provider.id)?.join(", ")}</p>}
           <p className="empty">{t("이 워크스페이스에 프로젝트가 아직 없습니다.", "This workspace has no projects yet.")}</p>
           <Link href={`${url(locale, "projects")}?workspace=${workspace}&provider=${provider.id}#new-project`}>{t("프로젝트 추가", "Add a project")}</Link>
         </section>
@@ -301,15 +344,7 @@ export function Routing({ locale, data, connections, workspaceConnections, compa
   const names = capabilityLabels(locale);
   const title = <Title title={labels(locale).providers} desc={t("기능과 공급자 연결을 고른 뒤, 이 프로젝트의 모델을 설정하세요.",
     "Choose a capability and provider connection, then configure the models for this project.")} />;
-  const tabs = <nav className="capability-menu" aria-label={t("기능 유형", "Capability types")}>
-    {capabilities.map((entry) => {
-      const defaultModel = data.routes.find((route) => route.capability === entry && route.is_default);
-      return <Link key={entry} href={`${path}?type=${entry}`} aria-current={capability === entry ? "page" : undefined}>
-        <strong>{names[entry]}</strong>
-        <small>{defaultModel?.alias ?? t("기본 모델 미설정", "No default model")}</small>
-      </Link>;
-    })}
-  </nav>;
+  const tabs = <CapabilityTabs locale={locale} path={path} active={capability} routes={data.routes} />;
   if (!chosen) return <>{title}{tabs}<p className="panel">{t("이 기능을 지원하는 공급자가 아직 없습니다.", "No provider supports this capability yet.")}</p></>;
   const { id: kind, prefix, pricing } = chosen;
   const plan = capability === "chat" && chatgpt;
@@ -331,22 +366,19 @@ export function Routing({ locale, data, connections, workspaceConnections, compa
         id: provider.id, label: provider.name, href: `${typePath}&provider=${provider.id}`,
       }))} />
     </section>
-    {allowChatgptPreview && (kind === "openai" || plan) && <nav className="auth-methods" aria-label={t("OpenAI 인증 방식", "OpenAI authentication")}>
-      <Link aria-current={!plan ? "page" : undefined} href={`${typePath}&provider=openai`}>{t("OpenAI API 키", "OpenAI API key")}</Link>
-      <Link aria-current={plan ? "page" : undefined} href={planPath}>{t("ChatGPT로 로그인", "ChatGPT sign-in")}</Link>
-    </nav>}
+    {(kind === "openai" || plan) && <OpenAIAuthTabs locale={locale} typePath={typePath} plan={plan} />}
     {supportedModelIds(kind) &&
       <p className="help">{t("지원 모델", "Supported models")}: {supportedModelIds(kind)?.join(", ")}</p>}
     <div className="columns">
       <div className="provider-side">
         <CompanyConnections locale={locale} project={pid} workspace={data.project.workspace_id} provider={kindId} company={company}
-          connections={providerConnections} workspaceConnections={workspaceConnections}
+          connections={providerConnections} workspaceConnections={workspaceConnections} allowChatgptPreview={allowChatgptPreview}
         planPath={plan && edit ? `${planPath}&model=${edit.id}` : planPath} selectedConnection={selectedConnection} />
       <section className="panel" aria-labelledby="configured-models-title">
         <h2 id="configured-models-title">{t("연결된 모델", "Configured models")}</h2>
         {configured.length ? <ul className="model-list">{configured.map((r) => {
           const connection = connections.find((entry) => entry.id === r.connection_id);
-          const providerName = r.provider === "openai-chatgpt" ? "OpenAI" : providers[r.provider].name;
+           const providerName = providers[r.provider].name;
           const connectionName = r.byok_connection_id ? r.disabled_at ? t("BYOK 차단됨", "BYOK disabled") : "BYOK"
             : connection && !connection.disabled_at ? connection.name : t("사용 불가", "Unavailable");
           return <li key={r.id}>
@@ -377,7 +409,8 @@ export function Routing({ locale, data, connections, workspaceConnections, compa
       </section>
       </div>
       <section className="panel" id="provider-form"><h2>{edit ? t("모델 편집", "Edit model") : t("모델 추가", "Add a model")}</h2>
-      {!available.length ? <p className="help"><a href="#company-connections">{t("먼저 공급자 연결을 추가하세요.", "Add a provider connection first.")}</a></p> :
+      {plan && !allowChatgptPreview ? <p className="help">{chatgptPreviewNotice(locale)}</p> :
+       !available.length ? <p className="help"><a href="#company-connections">{t("먼저 공급자 연결을 추가하세요.", "Add a provider connection first.")}</a></p> :
       plan && !models.length ? <p className="help">{t("이 연결에 선택할 모델이 없습니다. ChatGPT 계정의 플랜 권한을 확인하고 다시 연결하세요.",
         "This connection has no selectable models. Check the ChatGPT account’s plan access and connect again.")}</p> :
       <form className="form" key={`${kindId}:${edit?.id ?? ""}:${selectedConnection ?? ""}`} action={update.bind(null,locale,pid,"save-model")}>
@@ -427,9 +460,10 @@ export function Routing({ locale, data, connections, workspaceConnections, compa
       </form>}</section>
     </div></>;
 }
-function CompanyConnections({ locale, project, workspace, provider, company, connections, workspaceConnections, planPath, selectedConnection }: Localized & {
+function CompanyConnections({ locale, project, workspace, provider, company, connections, workspaceConnections, planPath, selectedConnection,
+  allowChatgptPreview }: Localized & {
   project: string; workspace: string; provider: ProviderId; company: boolean; connections: CompanyConnection[]; planPath: string; selectedConnection?: string;
-  workspaceConnections: WorkspaceConnection[];
+  workspaceConnections: WorkspaceConnection[]; allowChatgptPreview: boolean;
 }) {
   const t = words(locale);
   const keyLabel = `${providers[provider].name} API ${t("키", "key")}`;
@@ -439,13 +473,13 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
   const managedConnections = new Map(workspaceConnections.map((connection) => [connection.id, connection]));
   return <section className="panel" id="company-connections" aria-labelledby="company-connections-title">
     <h2 id="company-connections-title">{t("공급자 연결", "Provider connections")}</h2>
-    {chatgpt ? <>
+    {chatgpt ? allowChatgptPreview ? <>
       <p className="help">{t("ChatGPT 계정으로 로그인하면 이 프로젝트에서 사용할 수 있는 모델을 보여 줍니다.",
         "Sign in to ChatGPT to see the models this project can use.")}</p>
       <p className="help">{t("Connector의 금액·출력 상한이 적용되지 않습니다. ChatGPT에서 한도를 설정하고 한도 초과 시 크레딧 사용을 끄세요.",
         "Connector dollar and output caps do not apply. Set limits in ChatGPT and turn off credits after reaching plan limits.")}{" "}
         <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">{t("ChatGPT 사용량 ↗", "ChatGPT Usage ↗")}</a></p>
-    </> : <p className="help">{vertex
+    </> : <p className="help">{chatgptPreviewNotice(locale)}</p> : <p className="help">{vertex
       ? t("Vertex AI는 서버에 설정한 Google Cloud 서비스 계정을 사용합니다. API 키는 입력하지 않습니다.",
         "Vertex AI uses a Google Cloud service account configured on the server. Do not enter an API key.")
       : t("여기서 등록한 회사 키는 같은 워크스페이스의 프로젝트에서 골라 쓸 수 있습니다.",
@@ -461,10 +495,10 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
       {connection.auth_mode === "chatgpt-oauth" ? <>
         <small className={`status ${connection.disabled_at ? "unavailable" : "ready"}`}>
           {connection.disabled_at ? t("연결 해제됨", "Disconnected") : t("연결됨", "Connected")}</small>
-        {!connection.disabled_at && <Link href={`${planPath}&connection=${connection.id}#provider-form`}
+         {allowChatgptPreview && !connection.disabled_at && <Link href={`${planPath}&connection=${connection.id}#provider-form`}
         aria-current={selectedConnection === connection.id ? "true" : undefined}>
           {selectedConnection === connection.id ? t("선택한 계정", "Selected account") : t("이 계정의 모델 보기", "Choose this account")}</Link>}
-         {company && <div className="buttons">
+          {company && allowChatgptPreview && <div className="buttons">
           <form action={connectChatgpt.bind(null, locale, project)}>
             <input type="hidden" name="connection_id" value={connection.id} />
             <button>{t("다시 로그인", "Sign in again")}</button>
@@ -506,7 +540,7 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
           </form>
         </details>}
     </li>; })}</ul> : <p className="empty">{t("등록된 공급자 연결이 없습니다.", "No provider connections yet.")}</p>}
-     {chatgpt && (company ? <form className="form connection-form" action={connectChatgpt.bind(null, locale, project)}>
+     {chatgpt && allowChatgptPreview && (company ? <form className="form connection-form" action={connectChatgpt.bind(null, locale, project)}>
       <Input label={t("연결 이름 (선택)", "Connection name (optional)")} name="name" optional />
       <label className="check"><input type="checkbox" name="accept_policy" value="yes" required />
         {t("이 프로젝트에서 ChatGPT 플랜 한도를 사용합니다.", "Use this ChatGPT plan’s limits for this project.")}</label>

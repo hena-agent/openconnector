@@ -61,13 +61,13 @@ export default async function Page({ params, searchParams }: {
   if (group === "workspaces" && id && validId(id) && view === "connections" && parts.length === 3) {
     if (!(await listWorkspaces(db())).includes(id)) notFound();
     const workspaceProject = projects.find((project) => project.workspace_id === id);
-    const provider = one(query.provider);
+    const provider = query.provider === "openai" && query.auth === "chatgpt" ? "openai-chatgpt" : one(query.provider);
     if (workspaceProject) {
       const target = url(locale, "providers", workspaceProject.id);
       redirect(provider && isProviderId(provider) ? `${target}?type=${providers[provider].capability}&provider=${provider}` : target);
     }
     return <Shell locale={locale} active="providers" workspace={id} projects={projects}>
-      {flash}<WorkspaceConnections locale={locale} workspace={id} selected={provider}
+      {flash}<WorkspaceConnections locale={locale} workspace={id} selected={provider} type={one(query.type)} allowChatgptPreview={localOAuthPreview()}
         company={company} connections={await listWorkspaceConnections(db(), id)} />
     </Shell>;
   }
@@ -82,10 +82,10 @@ export default async function Page({ params, searchParams }: {
     listCompanyConnections(db(), id, true), listWorkspaceConnections(db(), details.project.workspace_id),
   ]) : [[], []];
   const allowChatgptPreview = localOAuthPreview();
-  const chatgpt = allowChatgptPreview && section === "providers" && (query.provider === "openai-chatgpt" ||
+  const chatgpt = section === "providers" && (query.provider === "openai-chatgpt" ||
     query.provider === "openai" && query.auth === "chatgpt" ||
     typeof query.model === "string" && details.routes.some((route) => route.id === query.model && route.provider === "openai-chatgpt"));
-  const planModels = chatgpt ? await chatgptInventory(db(), id).catch(() => []) : [];
+  const planModels = chatgpt && allowChatgptPreview ? await chatgptInventory(db(), id).catch(() => []) : [];
   return <Shell locale={locale} active={section} project={id} projects={projects}>
     {flash}
     {section === "overview" && <Overview locale={locale} data={details} />}

@@ -96,3 +96,39 @@ test("connects ChatGPT, saves a model, and manages the same connection from Open
   await page.getByRole("navigation", { name: "OpenAI authentication" }).getByRole("link", { name: "OpenAI API key" }).click();
   await expect(page.getByLabel("OpenAI API key", { exact: true })).toBeVisible();
 });
+
+test.describe("hosted console", () => {
+  test.use({ localOAuthPreview: false });
+
+  test("keeps OpenAI OAuth, other providers, and the model sections visible", async ({ page, connector }) => {
+    await page.goto(`${connector.consoleURL}/en/login`);
+    await page.getByLabel("Administrator token").fill(connector.token);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("button", { name: "Create default workspace" }).click();
+
+    const capability = page.getByRole("navigation", { name: "Capability types" });
+    await capability.getByRole("link", { name: "Image" }).click();
+    await expect(page.getByRole("button", { name: "Provider · Seedream" })).toBeVisible();
+    await capability.getByRole("link", { name: "Speech" }).click();
+    await expect(page.getByRole("button", { name: "Provider · ElevenLabs" })).toBeVisible();
+    await capability.getByRole("link", { name: "Text" }).click();
+    await page.getByRole("button", { name: "Provider · OpenAI" }).click();
+    await page.getByRole("menuitem", { name: "Google Vertex AI" }).click();
+    await expect(page.getByText(/Supported models: gemini-3.5-flash-lite/)).toBeVisible();
+    await page.getByRole("button", { name: "Provider · Google Vertex AI" }).click();
+    await page.getByRole("menuitem", { name: "OpenAI", exact: true }).click();
+    await page.getByRole("link", { name: "ChatGPT sign-in" }).click();
+    await expect(page.getByRole("heading", { name: "OpenAI · ChatGPT OAuth" })).toBeVisible();
+    await expect(page.getByText(/supported only in the local console/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Continue with ChatGPT" })).toHaveCount(0);
+
+    await page.getByRole("link", { name: "Add a project" }).click();
+    await page.getByLabel("Project name").fill("Hosted model selection");
+    await page.getByRole("button", { name: "Create project" }).click();
+    await expect(page.getByRole("link", { name: "ChatGPT sign-in" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("region", { name: "Provider connections" })).toContainText("supported only in the local console");
+    await expect(page.getByRole("region", { name: "Configured models" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Continue with ChatGPT" })).toHaveCount(0);
+  });
+});
