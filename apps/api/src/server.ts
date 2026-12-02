@@ -15,13 +15,14 @@ const host = process.env.HOST ?? "127.0.0.1";
 const llmOnly = process.env.CONNECTOR_LLM_ONLY === "1";
 const chatgptAllowed = chatgptProjects(process.env.CONNECTOR_CHATGPT_PLAN_PROJECTS);
 const loopback = process.env.CONNECTOR_PUBLIC_GATEWAY !== "1" && (host === "127.0.0.1" || host === "::1");
+const chatgptEnabled = loopback || process.env.CONNECTOR_CHATGPT_HOSTED === "1";
 const s3 = llmOnly ? undefined : s3FromEnv(process.env);
 const byokReader = workerVaultReader(process.env);
 const pool = new pg.Pool({ connectionString });
 const app = await createApp({
   pool, encryptionKey: key, assets: s3?.store, byokReader, logger: true, llmOnly,
   providers: builtinProviders(undefined, process.env.CONNECTOR_ANTHROPIC_WORKLOADS, process.env.CONNECTOR_VERTEX_WORKLOADS,
-    [loopback ? chatgptAccess(pool, key) : undefined, chatgptAllowed.length ? chatgptAllowed : undefined]),
+    [chatgptEnabled ? chatgptAccess(pool, key) : undefined, chatgptAllowed.length ? chatgptAllowed : undefined]),
   checkStorage: s3 ? async () => {
     await s3.client.send(new HeadBucketCommand({ Bucket: s3.bucket }), { abortSignal: AbortSignal.timeout(1500) });
     return true;

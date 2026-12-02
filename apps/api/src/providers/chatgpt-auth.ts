@@ -4,19 +4,25 @@ import { ConnectionUnavailable } from "../byok.js";
 
 const issuer = "https://auth.openai.com";
 export const chatgptResource = "https://api.openai.com/v1";
+export const chatgptCodexResource = "https://chatgpt.com/backend-api/codex";
+// Public Codex device client used by the remote admin device flow, as in Picovo.
+// This is protocol metadata, not an operator credential or client secret.
+export const deviceClientId = "app_EMoamEEZ73f0CkXaXp7hrann";
 const required = ["offline_access", "resource.invoke", "chatgpt.tokens.use.direct"];
 const jwtKeys = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`), { timeoutDuration: 5000 });
 const opaque = (v: unknown): v is string => typeof v === "string" && /^[!-~]{1,32768}$/.test(v);
 export const clientIdPattern = /^oaiapp_[A-Za-z0-9_-]{1,200}$/;
+export const savedClientIdPattern = /^(?:oaiapp_|app_)[A-Za-z0-9_-]{1,200}$/;
 const deviceBase = `${issuer}/api/accounts/deviceauth`;
 const deviceRedirect = `${issuer}/deviceauth/callback`;
 const deviceVerification = `${issuer}/codex/device`;
 const verifierPattern = /^[A-Za-z0-9\-._~]{43,128}$/;
+const userAgent = "openconnector/admin";
 const random = () => randomBytes(32).toString("base64url");
 
 export type Registration = { clientId: string; subject: string; hostId: string };
 export type Session = Registration & {
-  accessToken: string; refreshToken: string; idToken: string; expiresAt: number; models: string[];
+  accessToken: string; refreshToken: string; idToken: string; expiresAt: number; models: string[]; accountId?: string;
 };
 export type DeviceChallenge = {
   verificationUrl: string; deviceAuthId: string; userCode: string; interval: number;
@@ -36,15 +42,20 @@ export function authorization(callback: string, hostId: string, existing?: Regis
   return { url, state, nonce, verifier };
 }
 
-async function tokens(form: Record<string, string>, request: typeof fetch, signal?: AbortSignal) {
-  const res = await request(`${issuer}/api/accounts/oauth/token`, {
-    method: "POST", redirect: "error", signal: deadline(signal), body: new URLSearchParams({ ...form, resource: chatgptResource }),
+async function tokens(form: Record<string, string>, request: typeof fetch, signal?: AbortSignal,
+  options: { strict?: boolean; resource?: boolean; endpoint?: string } = {}) {
+  const { strict = true, resource = true, endpoint = `${issuer}/api/accounts/oauth/token` } = options;
+  const body = new URLSearchParams(form);
+  if (resource) body.set("resource", chatgptResource);
+  const res = await request(endpoint, {
+    method: "POST", redirect: "error", signal: deadline(signal), headers: { "user-agent": userAgent },
+    body,
   });
   if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new ConnectionUnavailable(); }
   const result = await res.json();
   if (!opaque(result?.access_token) || !opaque(result?.refresh_token) || result.token_type?.toLowerCase() !== "bearer" ||
-      !Number.isSafeInteger(result.expires_in) || result.expires_in <= 0 || result.expires_in > 3600 ||
-      !required.every((scope) => typeof result.scope === "string" && result.scope.split(/\s+/).includes(scope))) {
+      !Number.isSafeInteger(result.expires_in) || result.expires_in <= 0 || result.expires_in > (strict ? 3600 : 2_592_000) ||
+      strict && !required.every((scope) => typeof result.scope === "string" && result.scope.split(/\s+/).includes(scope))) {
     throw new ConnectionUnavailable();
   }
   return { accessToken: result.access_token as string, refreshToken: result.refresh_token as string,
@@ -54,7 +65,7 @@ async function tokens(form: Record<string, string>, request: typeof fetch, signa
 const deadline = (signal?: AbortSignal) => signal
   ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000);
 
-async function verifiedSubject(idToken: string, clientId: string, keys: JWTVerifyGetKey, nonce?: string) {
+async function verifiedIdentity(idToken: string, clientId: string, keys: JWTVerifyGetKey, nonce?: string) {
   const { payload } = await jwtVerify(idToken, keys, {
     issuer, audience: clientId, algorithms: ["RS256"],
     requiredClaims: nonce === undefined ? ["exp", "sub"] : ["exp", "sub", "nonce"],
@@ -62,7 +73,10 @@ async function verifiedSubject(idToken: string, clientId: string, keys: JWTVerif
   if (typeof payload.sub !== "string" || !payload.sub || nonce !== undefined && payload.nonce !== nonce ||
       (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== clientId) ||
       (payload.azp !== undefined && payload.azp !== clientId)) throw new ConnectionUnavailable();
-  return payload.sub;
+  const auth = payload["https://api.openai.com/auth"];
+  const raw = auth && typeof auth === "object" ? (auth as Record<string, unknown>).chatgpt_account_id : undefined;
+  const accountId = typeof raw === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(raw) ? raw : undefined;
+  return { subject: payload.sub, accountId };
 }
 
 export async function exchangeChatgptCode(input: {
@@ -75,20 +89,21 @@ export async function exchangeChatgptCode(input: {
   const received = await tokens({ grant_type: "authorization_code", code: input.code, redirect_uri: input.callback,
     client_id: input.clientId, code_verifier: input.verifier }, request);
   if (!opaque(received.idToken)) throw new ConnectionUnavailable();
-  const subject = await verifiedSubject(received.idToken, input.clientId, keys, input.nonce);
-  if (input.previous && input.previous.subject !== subject) throw new ConnectionUnavailable();
+  const identity = await verifiedIdentity(received.idToken, input.clientId, keys, input.nonce);
+  if (input.previous && input.previous.subject !== identity.subject) throw new ConnectionUnavailable();
   const models = await chatgptModels(received.accessToken, request);
-  return { ...received, idToken: received.idToken, subject, hostId: input.hostId, clientId: input.clientId, models };
+  return { ...received, idToken: received.idToken, ...identity, hostId: input.hostId, clientId: input.clientId, models };
 }
 
 /**
  * Start the OAuth device authorization grant used by ChatGPT/Codex for headless sign-in.
  * The caller shows `verificationUrl` and `userCode`, then polls `pollDeviceCode` at `interval`.
  */
-export async function requestDeviceCode(clientId: string, request: typeof fetch = fetch): Promise<DeviceChallenge> {
-  if (!clientIdPattern.test(clientId)) throw new ConnectionUnavailable();
+export async function requestDeviceCode(clientId: string = deviceClientId, request: typeof fetch = fetch): Promise<DeviceChallenge> {
+  if (!savedClientIdPattern.test(clientId)) throw new ConnectionUnavailable();
   const res = await request(`${deviceBase}/usercode`, {
-    method: "POST", redirect: "error", signal: deadline(), headers: { "content-type": "application/json" },
+    method: "POST", redirect: "error", signal: deadline(),
+    headers: { "content-type": "application/json", "user-agent": userAgent },
     body: JSON.stringify({ client_id: clientId }),
   });
   if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new ConnectionUnavailable(); }
@@ -104,7 +119,8 @@ export async function requestDeviceCode(clientId: string, request: typeof fetch 
 export async function pollDeviceCode(deviceAuthId: string, userCode: string, request: typeof fetch = fetch): Promise<DeviceGrant | null> {
   if (!opaque(deviceAuthId) || !opaque(userCode)) throw new ConnectionUnavailable();
   const res = await request(`${deviceBase}/token`, {
-    method: "POST", redirect: "error", signal: deadline(), headers: { "content-type": "application/json" },
+    method: "POST", redirect: "error", signal: deadline(),
+    headers: { "content-type": "application/json", "user-agent": userAgent },
     body: JSON.stringify({ device_auth_id: deviceAuthId, user_code: userCode }),
   });
   if (res.status === 403 || res.status === 404) { await res.body?.cancel().catch(() => {}); return null; }
@@ -122,16 +138,17 @@ export async function pollDeviceCode(deviceAuthId: string, userCode: string, req
 export async function exchangeDeviceCode(input: {
   grant: DeviceGrant; clientId: string; hostId: string; previous?: Registration;
 }, request: typeof fetch = fetch, keys: JWTVerifyGetKey = jwtKeys): Promise<Session> {
-  if (!clientIdPattern.test(input.clientId) || input.previous && input.previous.clientId !== input.clientId) {
-    throw new ConnectionUnavailable();
-  }
+  if (!savedClientIdPattern.test(input.clientId)) throw new ConnectionUnavailable();
+  const browser = clientIdPattern.test(input.clientId);
   const received = await tokens({ grant_type: "authorization_code", code: input.grant.authorizationCode,
-    redirect_uri: deviceRedirect, client_id: input.clientId, code_verifier: input.grant.codeVerifier }, request);
+    redirect_uri: deviceRedirect, client_id: input.clientId, code_verifier: input.grant.codeVerifier },
+  request, undefined, { strict: browser, resource: browser, endpoint: browser ? undefined : `${issuer}/oauth/token` });
   if (!opaque(received.idToken)) throw new ConnectionUnavailable();
-  const subject = await verifiedSubject(received.idToken, input.clientId, keys);
-  if (input.previous && input.previous.subject !== subject) throw new ConnectionUnavailable();
-  const models = await chatgptModels(received.accessToken, request);
-  return { ...received, idToken: received.idToken, subject, hostId: input.hostId, clientId: input.clientId, models };
+  const identity = await verifiedIdentity(received.idToken, input.clientId, keys);
+  if (input.previous && input.previous.subject !== identity.subject) throw new ConnectionUnavailable();
+  const models = browser ? await chatgptModels(received.accessToken, request)
+    : await chatgptDeviceModels(received.accessToken, identity.accountId, request);
+  return { ...received, idToken: received.idToken, ...identity, hostId: input.hostId, clientId: input.clientId, models };
 }
 
 export async function chatgptModels(token: string, request: typeof fetch = fetch) {
@@ -145,9 +162,28 @@ export async function chatgptModels(token: string, request: typeof fetch = fetch
     typeof model.slug === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(model.slug) ? [model.slug] : []))].sort();
 }
 
+export async function chatgptDeviceModels(token: string, accountId?: string, request: typeof fetch = fetch) {
+  const res = await request(`${chatgptCodexResource}/models?client_version=0.160.0`, {
+    redirect: "error",
+    headers: { authorization: `Bearer ${token}`, "user-agent": userAgent, ...(accountId ? { "chatgpt-account-id": accountId } : {}) },
+    signal: deadline(),
+  });
+  if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new ConnectionUnavailable(); }
+  const payload = await res.json();
+  const list = payload?.models ?? payload?.data;
+  if (!Array.isArray(list)) throw new ConnectionUnavailable();
+  return [...new Set<string>(list.flatMap((model) => {
+    const entry = model as { slug?: unknown; id?: unknown; visibility?: unknown };
+    const id = typeof entry.slug === "string" ? entry.slug : entry.id;
+    return entry.visibility === "list" && typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(id) ? [id] : [];
+  }))].sort();
+}
+
 export async function refreshChatgpt(session: Session, signal: AbortSignal, request: typeof fetch = fetch): Promise<Session> {
+  const browser = clientIdPattern.test(session.clientId);
   const received = await tokens({ grant_type: "refresh_token", client_id: session.clientId,
-    refresh_token: session.refreshToken }, request, signal);
+    refresh_token: session.refreshToken }, request, signal,
+  { strict: browser, resource: browser, endpoint: browser ? undefined : `${issuer}/oauth/token` });
   // Retain the verified original ID token for registration identity. Refresh retains the issued client grant.
   return { ...session, accessToken: received.accessToken, refreshToken: received.refreshToken, expiresAt: received.expiresAt };
 }

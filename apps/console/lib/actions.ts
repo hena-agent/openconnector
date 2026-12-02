@@ -13,7 +13,7 @@ import { usdMicros } from "@connector/api/money";
 import { isProviderId, providerCatalog, validModelRouting, validProviderApiKey, type AuthMode } from "@connector/api/provider-catalog";
 import { verifyProviderApiKey } from "@connector/api/verify-api-key";
 import { isLocale, url, workspaceConnectionsUrl, type Locale, type Section } from "./locale";
-import { activeSessionId, companyKey, db, endSession, requireSession, signIn, validId, vault } from "./server";
+import { activeSessionId, adminKey, companyKey, db, endSession, requireSession, signIn, validId, vault } from "./server";
 import { DeviceLoginUnavailable, pollChatgptDevice, startChatgpt, startChatgptDevice } from "./chatgpt";
 import { disconnectChatgpt } from "@connector/api/chatgpt-connections";
 
@@ -126,7 +126,7 @@ export type DeviceStart =
   | { status: "failed" };
 
 export async function beginChatgptDevice(locale: Locale, project: string, form: FormData): Promise<DeviceStart> {
-  const admin = await activeSessionId();
+  const admin = await adminKey();
   if (!admin) return { status: "unavailable" };
   try {
     localeOf(locale);
@@ -140,7 +140,7 @@ export async function beginChatgptDevice(locale: Locale, project: string, form: 
 }
 
 export async function checkChatgptDevice(attempt: string) {
-  if (!(await activeSessionId()) || !/^[A-Za-z0-9_-]{43}$/.test(attempt)) return { status: "expired" as const };
+  if (!(await adminKey()) || !/^[A-Za-z0-9_-]{43}$/.test(attempt)) return { status: "expired" as const };
   return pollChatgptDevice(attempt);
 }
 

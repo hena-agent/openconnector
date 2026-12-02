@@ -64,7 +64,7 @@ export default async function Page({ params, searchParams }: {
     return <Shell locale={locale} active="providers" workspace={id} projects={projects}>
       {flash}<Routing locale={locale} workspace={id} projects={projects.filter((project) => project.workspace_id === id)}
         routes={routes} selected={provider} type={one(query.type)} model={one(query.model)}
-        allowChatgptPreview={localOAuthPreview()} chatgpt={provider === "openai-chatgpt"}
+        allowChatgpt localChatgpt={localOAuthPreview()} chatgpt={provider === "openai-chatgpt"}
         planModels={[]} connection={one(query.connection)} byok={false} company={company} workspaceConnections={workspaceConnections}
         connections={workspaceConnections.map((entry) => ({ ...entry, shared: false, workspace_available: true }))} />
     </Shell>;
@@ -79,18 +79,18 @@ export default async function Page({ params, searchParams }: {
   const [connections, workspaceConnections] = section === "providers" ? await Promise.all([
     listCompanyConnections(db(), id, true), listWorkspaceConnections(db(), details.project.workspace_id),
   ]) : [[], []];
-  const allowChatgptPreview = localOAuthPreview();
+  const allowChatgpt = true;
   const chatgpt = section === "providers" && (query.provider === "openai-chatgpt" ||
     query.provider === "openai" && query.auth === "chatgpt" ||
     typeof query.model === "string" && details.routes.some((route) => route.id === query.model && route.provider === "openai-chatgpt"));
-  const planModels = chatgpt && allowChatgptPreview ? await chatgptInventory(db(), id).catch(() => []) : [];
+  const planModels = chatgpt ? await chatgptInventory(db(), id).catch(() => []) : [];
   return <Shell locale={locale} active={section} project={id} projects={projects}>
     {flash}
     {section === "overview" && <Overview locale={locale} data={details} />}
     {section === "providers" && <Routing locale={locale} routes={details.routes} workspace={details.project.workspace_id} project={id}
       connections={connections} workspaceConnections={workspaceConnections} company={company} byok={byok}
-      type={one(query.type)} selected={one(query.provider)} model={one(query.model)} chatgpt={chatgpt} allowChatgptPreview={allowChatgptPreview}
-      connection={one(query.connection)} planModels={planModels} />}
+      type={one(query.type)} selected={one(query.provider)} model={one(query.model)} chatgpt={chatgpt} allowChatgpt
+      localChatgpt={localOAuthPreview()} connection={one(query.connection)} planModels={planModels} />}
     {section === "keys" && <Keys locale={locale} data={details} apiBase={configuredApiBase()} byok={byok} />}
     {section === "usage" && <Usage locale={locale} data={details} filters={filters} />}
   </Shell>;

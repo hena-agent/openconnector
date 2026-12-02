@@ -3,7 +3,6 @@ import type { chatgptAccess } from "../chatgpt-connections.js";
 import type { ProviderAdapter } from "./contracts.js";
 import type { ResponsesParameters } from "./openai-schemas.js";
 import { compatibleClient, readResponseUsage, upstreamFailure } from "./openai.js";
-import { chatgptResource } from "./chatgpt-auth.js";
 
 const supported = new Set(["model", "input", "instructions", "stream", "store"]);
 function input(body: ResponsesParameters) {
@@ -30,8 +29,9 @@ export function chatgptProvider(access?: ReturnType<typeof chatgptAccess>, proje
         if (!access || !allowed(route.projectId) || route.payer !== "company" || route.authMode !== "chatgpt-oauth") {
           throw new ConnectionUnavailable();
         }
-        const token = await access(route.projectId, route.connectionId, route.providerModel, signal);
-        const client = compatibleClient(token, chatgptResource, request);
+        const grant = await access(route.projectId, route.connectionId, route.providerModel, signal);
+        const client = compatibleClient(grant.token, grant.baseUrl, request,
+          grant.accountId ? { "chatgpt-account-id": grant.accountId } : undefined);
         return {
           async complete() { throw new Error("ChatGPT OAuth requires streaming"); },
           async stream(body, signal) {

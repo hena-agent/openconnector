@@ -1,22 +1,33 @@
-# OpenAI · ChatGPT OAuth (로컬 프리뷰)
+# OpenAI · ChatGPT OAuth
 
-OpenAI API 키는 기존 방식대로 Platform API를 사용한다. **OpenAI · ChatGPT OAuth**는 [OpenAI의 공식 Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source.md)로 계정이 동의한 구독 사용 권한을 연결한다. Connector는 다른 앱의 클라이언트 ID나 토큰을 빌리지 않으며, 비공개 ChatGPT 주소에도 요청하지 않는다.
+OpenAI API 키는 기존 방식대로 Platform API를 사용한다. **OpenAI · ChatGPT OAuth**는 계정이 동의한 ChatGPT 구독 사용 권한을 연결한다. Connector는 두 가지 연결 방식을 지원한다.
+
+- **브라우저 Sign in with ChatGPT (로컬 콘솔)**: OpenAI의 공식 SIWC 흐름과 `127.0.0.1` 콜백을 사용한다. 다른 앱의 클라이언트 ID나 토큰을 빌리지 않는다.
+- **기기 코드 (원격 어드민)**: Picovo 어드민과 같은 Codex device OAuth 흐름을 사용한다. OpenAI Codex가 공개한 device public client를 내장하고, `https://auth.openai.com/codex/device`에서 승인한다. 이 연결은 Codex의 공개 ChatGPT 백엔드(`chatgpt.com/backend-api/codex`)로 Responses와 모델 목록을 호출한다.
 
 ## 연결
+
+### 브라우저 로그인 (로컬 콘솔)
 
 1. 콘솔에서 연결할 프로젝트를 열고 **공급자 및 모델 → 텍스트 → OpenAI → ChatGPT로 로그인**을 선택한다.
 2. Connector 예산 대신 ChatGPT 플랜 한도가 적용됨을 확인하고 **ChatGPT로 계속**을 누른다. 브라우저에서 로그인하면 같은 프로젝트의 OpenAI 설정으로 돌아온다. [ChatGPT 사용량 설정](https://chatgpt.com/settings/usage)에서 앱의 한도를 관리하고 한도 초과 시 크레딧 사용을 끈다. Connector는 이 설정을 조회·변경하지 못한다.
 3. 그 계정에 표시된 모델 목록에서 고르고 저장한다. 호출 ID는 `openai/<모델명>`으로 자동 생성된다. OpenAI API 키 연결과 같은 ID를 중복 등록할 수 없다. 기존 `chat/...` ID는 계속 쓸 수 있다. ChatGPT 모델은 기본 모델로 지정할 수 없으므로 요청에 호출 ID를 명시한다.
 
-콘솔 로그인에는 별도 환경변수나 터미널 명령이 필요 없다. API는 루프백에 바인딩된 경우에만 OAuth 모델을 호출한다. 기존 모델 및 OpenAI API 키 설정은 그대로 유지된다. 외부 프록시를 통해 공개하거나 다른 사람에게 해당 프로젝트 키를 공유하지 않는다. `CONNECTOR_CHATGPT_PLAN_PROJECTS`를 지정하면 API의 OAuth 호출을 나열한 프로젝트에만 제한할 수 있다.
+### 기기 코드 로그인 (원격·헤드리스)
 
-운영 콘솔에는 안내만 표시된다. 현재 연동은 OpenAI가 공개한 `127.0.0.1` 콜백 방식을 사용한다. OpenAI는 원격 호스팅 앱의 ChatGPT 플랜 연동에 [별도 신청 경로](https://openai.com/form/sign-in-with-chatgpt-interest/)를 안내한다.
+운영 콘솔에서 프로젝트의 **ChatGPT로 로그인** 화면을 열면 **기기 코드로 로그인**이 바로 표시된다. 별도 클라이언트 ID 환경변수나 클라이언트 시크릿은 필요 없다.
 
-## 기기 코드 로그인 (베타)
+1. **기기 코드 받기**를 누르면 콘솔이 일회용 코드와 15분 유효한 주소를 보여 준다.
+2. 브라우저에서 `https://auth.openai.com/codex/device`를 열고 ChatGPT에 로그인한 뒤 코드를 입력한다.
+3. 콘솔은 승인 여부를 주기적으로 확인하고, 승인되면 같은 프로젝트의 암호화된 연결로 저장한다. 기기 코드와 대기 상태는 서버 메모리에만 보관하며 15분 뒤 또는 연결이 끝나면 삭제한다.
 
-브라우저 콜백을 열 수 없는 로컬·헤드리스 환경에서는 연결 항목의 **기기 코드로 로그인**을 사용한다. 콘솔이 일회용 코드와 15분 유효한 주소를 보여 주면, 브라우저에서 `https://auth.openai.com/codex/device`를 열고 코드를 입력한다. 콘솔은 같은 화면에서 승인 여부를 주기적으로 확인하고, 승인되면 브라우저 로그인과 동일하게 암호화된 연결로 저장한다. 기기 코드와 대기 상태는 서버 메모리에만 보관하며 15분 뒤 또는 연결이 끝나면 삭제한다.
+ChatGPT 계정 또는 워크스페이스 관리자가 [기기 코드 로그인을 허용](https://learn.chatgpt.com/docs/auth#login-on-headless-devices)해야 한다. 새 연결과 기존 연결의 재로그인 모두 같은 방식으로 동작하며, 다른 ChatGPT 계정으로 승인하면 기존 연결을 덮어쓰지 않고 거부한다.
 
-ChatGPT 계정 또는 워크스페이스 관리자가 [기기 코드 로그인을 허용](https://learn.chatgpt.com/docs/auth#login-on-headless-devices)해야 한다. 새 연결은 OpenAI가 발급한 클라이언트 ID가 필요하므로 **브라우저로 한 번 연결한 뒤** 다시 로그인할 때 기기 코드를 쓸 수 있다. 발급된 `oaiapp_...` 클라이언트 ID를 별도로 운영한다면 `CONNECTOR_CHATGPT_DEVICE_CLIENT_ID`로 지정해 새 연결도 기기 코드로 시작할 수 있다. 다른 앱(예: Codex CLI)의 클라이언트 ID를 빌려 쓰지 않는다.
+## 호스팅 API
+
+로컬 콘솔은 기존처럼 루프백에서만 ChatGPT 모델을 호출한다. 원격 콘솔에서 만든 연결을 공개 API에서도 사용하려면 API 프로세스에 `CONNECTOR_CHATGPT_HOSTED=1`을 설정한다. 이 플래그는 명시적으로 연결을 만든 프로젝트에만 적용되며, `CONNECTOR_CHATGPT_PLAN_PROJECTS`를 지정하면 허용 프로젝트를 더 좁힐 수 있다. 기존 모델 및 OpenAI API 키 설정은 그대로 유지된다.
+
+브라우저 로그인은 OpenAI가 공개한 `127.0.0.1` 콜백 방식이므로 운영 콘솔에서는 숨겨지고 기기 코드만 표시된다. OpenAI는 원격 호스팅 앱의 ChatGPT 플랜 연동에 [별도 신청 경로](https://openai.com/form/sign-in-with-chatgpt-interest/)를 안내하며, 기기 코드는 Codex device 흐름의 공개 클라이언트를 사용한다.
 
 권한을 분리한 PostgreSQL 로그인을 사용한다면 DB 소유자가 마이그레이션 `016` 후 `ops/postgres-chatgpt-oauth.sql`과 `ops/postgres-chatgpt-console.sql`을 적용한다. 연결 항목의 **다시 로그인**은 같은 계정의 인증과 모델 목록을 갱신한다. 기존 연결 ID와 모델 별칭은 유지된다. 다른 ChatGPT 계정을 쓰려면 새 연결을 만든다.
 

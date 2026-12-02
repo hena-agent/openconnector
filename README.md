@@ -10,7 +10,7 @@ Disco 프로젝트 `openconnector`의 `web` 서비스가 `connector.bvlt.run`에
 - 콘솔 주소: `https://connector.bvlt.run/admin`
 - API 문서: `https://connector.bvlt.run/api/openapi.json`
 
-콘솔을 열려면 Cloudflare Access에서 `connector.bvlt.run/admin`과 하위 경로를 보호하고, `hena.dev` 및 `ambivalent.dev` 이메일 도메인을 허용합니다. Disco의 `openconnector` 프로젝트에는 `ADMIN_ORIGIN=https://connector.bvlt.run`, `ADMIN_ACCESS_ISSUER`(예: `https://팀이름.cloudflareaccess.com`), `ADMIN_ACCESS_AUDIENCE`(Access 앱의 AUD), `ADMIN_DATABASE_URL`을 설정합니다. Access 설정이 없으면 콘솔 경로는 열리지 않습니다.
+콘솔을 열려면 Cloudflare Access에서 `connector.bvlt.run/admin`과 하위 경로를 보호하고, `hena.dev` 및 `ambivalent.dev` 이메일 도메인을 허용합니다. Disco의 `openconnector` 프로젝트에는 `ADMIN_ORIGIN=https://connector.bvlt.run`, `ADMIN_ACCESS_ISSUER`(예: `https://팀이름.cloudflareaccess.com`), `ADMIN_ACCESS_AUDIENCE`(Access 앱의 AUD), `ADMIN_DATABASE_URL`을 설정합니다. Access 설정이 없으면 콘솔 경로는 열리지 않습니다. 원격 콘솔에서 연결한 ChatGPT 플랜 모델을 API에서도 사용하려면 `CONNECTOR_CHATGPT_HOSTED=1`을 설정합니다. 기기 코드 로그인은 별도 클라이언트 ID 없이 Codex device public client를 사용합니다.
 
 Disco에서 `CONNECTOR_ADMIN_TOKEN`은 선택 사항입니다. 설정하면 Access 인증 후 토큰 입력 화면이 표시되고, 비워두면 Access 인증만으로 콘솔에 들어갑니다. 로컬 콘솔에는 기존대로 토큰이 필요합니다. 공급자 연결을 콘솔에서 저장할 경우 `CONNECTOR_ADMIN_COMPANY_KEY`는 API의 암호화 키와 일치해야 합니다.
 
@@ -46,7 +46,7 @@ Anthropic과 Gemini도 **텍스트**에서 연결합니다. 두 공급자 모두
 
 **DeepSeek**, **Groq**, **Cerebras**는 각 공급자의 API 키로 직접 연결합니다. **Google Vertex AI**는 Gemini API 키 연결과 별개로 [서버의 Google Cloud 워크로드 프로필](docs/opencode-provider-parity.md#google-vertex-ai)을 사용합니다. [지원 모델 및 OpenCode V2 대조](docs/opencode-provider-parity.md)를 참고하세요.
 
-OpenAI API 키와 별도로 **[ChatGPT OAuth 로컬 프리뷰](docs/openai-chatgpt-oauth.md)**를 사용할 수 있습니다. 계정을 여러 개 등록해 연결마다 이름을 붙이고 나중에 변경할 수 있습니다. 브라우저 콜백을 열 수 없는 환경에서는 기존 연결을 **기기 코드로 로그인**해 다시 인증할 수 있습니다. ChatGPT OAuth와 서버의 프로젝트별 워크로드 ID(OAuth)는 등록한 프로젝트에서만 사용합니다. ChatGPT OAuth는 명시적으로 허용한 프로젝트의 Responses 스트리밍에만 적용되며 API 키 결제로 자동 전환하지 않습니다.
+OpenAI API 키와 별도로 **[ChatGPT OAuth 연결](docs/openai-chatgpt-oauth.md)**을 사용할 수 있습니다. 계정을 여러 개 등록해 연결마다 이름을 붙이고 나중에 변경할 수 있습니다. 로컬 콘솔은 브라우저 로그인을, 원격 콘솔은 기기 코드 로그인을 사용합니다. ChatGPT OAuth와 서버의 프로젝트별 워크로드 ID(OAuth)는 등록한 프로젝트에서만 사용합니다. ChatGPT OAuth는 명시적으로 허용한 프로젝트의 Responses 스트리밍에만 적용되며 API 키 결제로 자동 전환하지 않습니다.
 
 텍스트 모델의 대표 호출 ID는 `openai/gpt-6.2-sol`, `google/gemini-2.5-flash-lite`처럼 `공급자/모델`입니다. 기존 설정에도 충돌하지 않는 경우 대표 ID가 추가됩니다. 기존 호출 ID는 계속 같은 연결을 사용합니다. OpenAI API 키와 ChatGPT OAuth는 같은 `openai/` 이름을 사용하며, 하나의 ID는 한 연결에만 속합니다.
 

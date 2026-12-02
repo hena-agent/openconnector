@@ -49,6 +49,16 @@ export async function activeSessionId() {
   const id = await sessionId();
   return id && sessionIsActive(id) ? id : null;
 }
+export async function adminKey() {
+  const id = await activeSessionId();
+  if (id) return id;
+  if (accessOnly() && await authenticated()) return "access";
+  return null;
+}
+export async function adminKeyActive(key: string) {
+  if (key === "access") return accessOnly() && await authenticated();
+  return sessionIsActive(key);
+}
 export async function authenticated() {
   if (accessOnly()) {
     const assertion = (await headers()).get("x-connector-admin-access");

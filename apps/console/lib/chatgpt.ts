@@ -1,8 +1,8 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
-import { authorization, clientIdPattern, exchangeChatgptCode, exchangeDeviceCode, pollDeviceCode, requestDeviceCode } from "@connector/api/chatgpt-auth";
+import { authorization, clientIdPattern, deviceClientId, exchangeChatgptCode, exchangeDeviceCode, pollDeviceCode, requestDeviceCode } from "@connector/api/chatgpt-auth";
 import { chatgptHost, chatgptRegistration, saveChatgptConnection } from "@connector/api/chatgpt-connections";
-import { companyKey, db, sessionIsActive } from "./server";
+import { adminKeyActive, companyKey, db, sessionIsActive } from "./server";
 import { url, type Locale } from "./locale";
 import { localAdminOrigin, localCallbackHost, localOAuthPreview } from "./origin";
 
@@ -27,13 +27,6 @@ export type DevicePoll =
   | { status: "connected"; href: string }
   | { status: "expired" }
   | { status: "failed" };
-
-// A device code only works with a client OpenAI has already issued. Existing connections
-// carry that client ID; a brand-new connection needs one configured explicitly.
-const configuredDeviceClient = () => {
-  const value = process.env.CONNECTOR_CHATGPT_DEVICE_CLIENT_ID?.trim();
-  return value && clientIdPattern.test(value) ? value : undefined;
-};
 
 export async function startChatgpt(project: string, locale: Locale, adminSession: string, connection: string | undefined, name: string) {
   const key = companyKey();
@@ -82,23 +75,21 @@ export async function finishChatgpt(params: URLSearchParams) {
 export async function startChatgptDevice(project: string, locale: Locale, adminSession: string,
   connection: string | undefined, name: string) {
   const key = companyKey();
-  if (!localOAuthPreview() || !key || !sessionIsActive(adminSession) ||
+  if (!key || !(await adminKeyActive(adminSession)) ||
       !(await db().query("SELECT 1 FROM projects WHERE id=$1", [project])).rowCount) throw new DeviceLoginUnavailable();
   const hostId = await chatgptHost(db());
   const previous = connection ? { ...await chatgptRegistration(db(), key, project, connection), id: connection } : undefined;
   if (previous && previous.hostId !== hostId) throw new DeviceLoginUnavailable();
-  const clientId = previous?.clientId ?? configuredDeviceClient();
-  if (!clientId) throw new DeviceLoginUnavailable();
-  const challenge = await requestDeviceCode(clientId);
+  const challenge = await requestDeviceCode(deviceClientId);
   const now = Date.now();
   for (const [id, pending] of deviceAttempts) {
-    if (pending.expiresAt <= now || !sessionIsActive(pending.adminSession) ||
-        pending.adminSession === adminSession && pending.project === project) deviceAttempts.delete(id);
+    if (pending.expiresAt <= now || pending.adminSession === adminSession && pending.project === project ||
+        !(await adminKeyActive(pending.adminSession))) deviceAttempts.delete(id);
   }
   if (deviceAttempts.size >= 32) throw new DeviceLoginUnavailable();
   const expiresAt = now + deviceLifetime;
   const id = randomBytes(32).toString("base64url");
-  deviceAttempts.set(id, { project, locale, adminSession, hostId, clientId, name, expiresAt, previous,
+  deviceAttempts.set(id, { project, locale, adminSession, hostId, clientId: deviceClientId, name, expiresAt, previous,
     deviceAuthId: challenge.deviceAuthId, userCode: challenge.userCode, interval: challenge.interval });
   return { id, verificationUrl: challenge.verificationUrl, userCode: challenge.userCode,
     interval: challenge.interval, expiresAt };
@@ -108,7 +99,7 @@ export async function pollChatgptDevice(id: string): Promise<DevicePoll> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(id)) return { status: "expired" };
   const attempt = deviceAttempts.get(id);
   if (!attempt) return { status: "expired" };
-  if (attempt.expiresAt <= Date.now() || !sessionIsActive(attempt.adminSession)) {
+  if (attempt.expiresAt <= Date.now() || !(await adminKeyActive(attempt.adminSession))) {
     deviceAttempts.delete(id);
     return { status: "expired" };
   }
@@ -117,12 +108,12 @@ export async function pollChatgptDevice(id: string): Promise<DevicePoll> {
   try {
     const grant = await pollDeviceCode(attempt.deviceAuthId, attempt.userCode);
     if (!grant) return { status: "pending" };
-    if (!sessionIsActive(attempt.adminSession)) { deviceAttempts.delete(id); return { status: "expired" }; }
+    if (!(await adminKeyActive(attempt.adminSession))) { deviceAttempts.delete(id); return { status: "expired" }; }
     const key = companyKey();
     if (!key) throw new Error();
     const session = await exchangeDeviceCode({ grant, clientId: attempt.clientId, hostId: attempt.hostId, previous: attempt.previous });
-    if (!sessionIsActive(attempt.adminSession)) { deviceAttempts.delete(id); return { status: "expired" }; }
-    const connection = await saveChatgptConnection(db(), key, attempt.project, attempt.name, session, attempt.previous);
+    if (!(await adminKeyActive(attempt.adminSession))) { deviceAttempts.delete(id); return { status: "expired" }; }
+    const connection = await saveChatgptConnection(db(), key, attempt.project, attempt.name, session, attempt.previous, true);
     deviceAttempts.delete(id);
     return { status: "connected", href: `${url(attempt.locale, "providers", attempt.project)}` +
       `?type=chat&provider=openai&auth=chatgpt&notice=chatgpt-connected&connection=${connection}` };
