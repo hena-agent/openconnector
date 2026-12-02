@@ -12,10 +12,11 @@ export interface ConsoleEnvironment {
 export function gatewayApiBase(port: number, origin?: string) {
   if (origin) {
     const url = new URL(origin);
-    if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
-      throw new Error("ADMIN_GATEWAY_ORIGIN must be an HTTPS origin");
+    if (url.protocol !== "https:" || url.username || url.password ||
+        !["/", "/api", "/api/"].includes(url.pathname) || url.search || url.hash) {
+      throw new Error("ADMIN_GATEWAY_ORIGIN must be an HTTPS origin, optionally followed by /api");
     }
-    return `${url.origin}/v1`;
+    return `${url.origin}${url.pathname === "/" ? "" : "/api"}/v1`;
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("ADMIN_GATEWAY_PORT is invalid");
   return `http://127.0.0.1:${port}/v1`;
@@ -28,7 +29,7 @@ export function makeEnvironmentCheck(pool: Pool, api: number | string, request: 
       pool.query<{ active: boolean }>(`SELECT EXISTS (
         SELECT 1 FROM worker_heartbeats WHERE seen_at > clock_timestamp() - interval '25 seconds'
       ) AS active`).then(({ rows: [row] }) => row.active ? "ready" as const : "unavailable" as const, () => "unknown" as const),
-      request(new URL("/ready", apiBase), { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(2000) }).then(async (response) => {
+      request(new URL("../ready", `${apiBase}/`), { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(2000) }).then(async (response) => {
         if (!response.ok) return null;
         const { storage } = await response.json() as { storage?: string };
         return storage === "ready" || storage === "unavailable" || storage === "unconfigured" ? storage : null;

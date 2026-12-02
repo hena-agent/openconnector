@@ -13,7 +13,7 @@ export function proxy(request: NextRequest) {
   if (!/^\/(?:ko|en)(?:\/|$)/.test(path)) {
     const locale = /^en\b/i.test(request.headers.get("accept-language") ?? "") ? "en" : "ko";
     const url = new URL(origin);
-    url.pathname = `/${locale}${path === "/" ? "" : path}`;
+    url.pathname = `${request.nextUrl.basePath}/${locale}${path === "/" ? "" : path}`;
     url.search = request.nextUrl.search;
     return NextResponse.redirect(url);
   }

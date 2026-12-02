@@ -40,10 +40,10 @@ export function LanguagePicker({ locale }: { locale: Locale }) {
       <Menu.Content className="picker-popover language-menu" align="end" sideOffset={6} collisionPadding={12}>
         <Menu.Label className="picker-label">{label}</Menu.Label>
         {Object.entries(languageNames).map(([code, name]) => <Menu.Item key={code} asChild className="picker-item">
-          <a href={`/${code}${suffix}`} hrefLang={code} aria-current={locale === code ? "true" : undefined}>
+          <Link href={`/${code}${suffix}`} hrefLang={code} aria-current={locale === code ? "true" : undefined}>
             <span lang={code}>{name}</span>
             {locale === code && <span className="picker-check"><Glyph name="check" /></span>}
-          </a>
+          </Link>
         </Menu.Item>)}
       </Menu.Content>
     </Menu.Portal>

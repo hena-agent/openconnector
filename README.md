@@ -2,6 +2,16 @@
 
 새 앱에서 게이트웨이 주소와 프로젝트 키를 설정해 텍스트, 이미지(Seedream), 음성(ElevenLabs)을 생성하는 내부용 게이트웨이입니다. 텍스트 공급자는 OpenAI, OpenRouter, Anthropic, Gemini, OpenCode Go, OpenCode Console, Mistral, DeepSeek, Groq, Google Vertex AI, Cerebras입니다. 운영 콘솔에서 공급자 연결, 앱 키·사용량·예산과 선택적인 BYOK를 관리합니다. 영상은 아직 구현되지 않았습니다.
 
+## Disco 배포
+
+Disco 프로젝트 `openconnector`의 `web` 서비스가 `connector.bvlt.run`에서 API와 콘솔을 함께 제공합니다. 현재 Disco 배포는 텍스트 전용이며, 스토리지가 없는 경우 `GET /api/ready`의 `storage`는 `unconfigured`입니다.
+
+- OpenAI SDK 주소: `https://connector.bvlt.run/api/v1` (`/v1`도 계속 지원)
+- 콘솔 주소: `https://connector.bvlt.run/admin`
+- API 문서: `https://connector.bvlt.run/api/openapi.json`
+
+콘솔을 열려면 Cloudflare Access에서 `connector.bvlt.run/admin`과 하위 경로를 보호하고, `hena.dev` 및 `ambivalent.dev` 이메일 도메인을 허용합니다. Disco의 `openconnector` 프로젝트에는 `ADMIN_ORIGIN=https://connector.bvlt.run`, `ADMIN_ACCESS_ISSUER`(예: `https://팀이름.cloudflareaccess.com`), `ADMIN_ACCESS_AUDIENCE`(Access 앱의 AUD), `ADMIN_DATABASE_URL`, `CONNECTOR_ADMIN_TOKEN`을 설정합니다. 공급자 연결을 콘솔에서 저장할 경우 `CONNECTOR_ADMIN_COMPANY_KEY`는 API의 암호화 키와 일치해야 합니다. Access 설정이 없으면 콘솔 경로는 열리지 않습니다.
+
 ## 로컬 실행
 
 Node.js 22+, `package.json`에 지정된 pnpm 버전, Docker Compose가 필요합니다.
