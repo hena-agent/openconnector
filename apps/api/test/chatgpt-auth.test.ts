@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
-import { authorization, exchangeChatgptCode, exchangeDeviceCode, pollDeviceCode, requestDeviceCode } from "../src/providers/chatgpt-auth.js";
+import { authorization, deviceClientId, exchangeChatgptCode, exchangeDeviceCode, pollDeviceCode, requestDeviceCode } from "../src/providers/chatgpt-auth.js";
 
 test("ChatGPT OAuth uses issued registration, PKCE, verified identity, and a granted inference scope", async () => {
   const callback = "http://127.0.0.1:1455/auth/callback";
@@ -45,7 +45,7 @@ test("ChatGPT OAuth uses issued registration, PKCE, verified identity, and a gra
 });
 
 test("ChatGPT device authorization polls a one-time code and verifies identity without a nonce", async () => {
-  const clientId = "oaiapp_device_fixture";
+  const clientId = deviceClientId;
   const hostId = "urn:uuid:00000000-0000-4000-8000-000000000002";
   const { publicKey, privateKey } = await generateKeyPair("RS256");
   const keys = createLocalJWKSet({ keys: [await exportJWK(publicKey)] });
@@ -57,6 +57,7 @@ test("ChatGPT device authorization polls a one-time code and verifies identity w
     if (request.url === "https://auth.openai.com/api/accounts/deviceauth/usercode") {
       assert.equal(request.method, "POST");
       assert.deepEqual(await request.json(), { client_id: clientId });
+      assert.equal(request.headers.get("user-agent"), "openconnector/admin");
       return Response.json({ device_auth_id: "device-fixture", user_code: "ABCD-EFGH", interval: "2" });
     }
     if (request.url === "https://auth.openai.com/api/accounts/deviceauth/token") {
@@ -64,19 +65,22 @@ test("ChatGPT device authorization polls a one-time code and verifies identity w
       if (!polls++) return new Response(null, { status: 403 });
       return Response.json({ authorization_code: "device-code", code_challenge: codeChallenge, code_verifier: codeVerifier });
     }
-    if (request.url === "https://auth.openai.com/api/accounts/oauth/token") {
+    if (request.url === "https://auth.openai.com/oauth/token") {
       assert.deepEqual(Object.fromEntries(await request.formData()), { grant_type: "authorization_code", code: "device-code",
         redirect_uri: "https://auth.openai.com/deviceauth/callback", client_id: clientId,
-        code_verifier: codeVerifier, resource: "https://api.openai.com/v1" });
-      const idToken = await new SignJWT({}).setIssuer("https://auth.openai.com").setAudience(clientId)
+        code_verifier: codeVerifier });
+      const idToken = await new SignJWT({ "https://api.openai.com/auth": { chatgpt_account_id: "account-fixture" } })
+        .setIssuer("https://auth.openai.com").setAudience(clientId)
         .setSubject("device-account").setExpirationTime("1h").setProtectedHeader({ alg: "RS256" }).sign(privateKey);
       return Response.json({ access_token: "device-access", refresh_token: "device-refresh", id_token: idToken,
-        token_type: "Bearer", expires_in: 3600, scope: "offline_access resource.invoke chatgpt.tokens.use.direct" });
+        token_type: "Bearer", expires_in: 3600, scope: "openid offline_access" });
     }
-    assert.equal(request.url, "https://api.openai.com/v1/models");
-    return Response.json({ models: [{ slug: "gpt-device", visibility: "list" }] });
+    assert.equal(request.url, "https://chatgpt.com/backend-api/codex/models?client_version=0.160.0");
+    assert.equal(request.headers.get("authorization"), "Bearer device-access");
+    assert.equal(request.headers.get("chatgpt-account-id"), "account-fixture");
+    return Response.json({ models: [{ slug: "gpt-device", visibility: "list" }, { slug: "hidden", visibility: "hide" }] });
   };
-  const challenge = await requestDeviceCode(clientId, mock);
+  const challenge = await requestDeviceCode(undefined, mock);
   assert.deepEqual(challenge, { verificationUrl: "https://auth.openai.com/codex/device",
     deviceAuthId: "device-fixture", userCode: "ABCD-EFGH", interval: 2 });
   assert.equal(await pollDeviceCode(challenge.deviceAuthId, challenge.userCode, mock), null);
@@ -84,7 +88,11 @@ test("ChatGPT device authorization polls a one-time code and verifies identity w
   assert.deepEqual(grant, { authorizationCode: "device-code", codeVerifier });
   const session = await exchangeDeviceCode({ grant: grant!, clientId, hostId }, mock, keys);
   assert.equal(session.subject, "device-account");
+  assert.equal(session.accountId, "account-fixture");
   assert.deepEqual(session.models, ["gpt-device"]);
+  const migrated = await exchangeDeviceCode({ grant: grant!, clientId, hostId,
+    previous: { ...session, clientId: "oaiapp_browser_client", subject: session.subject } }, mock, keys);
+  assert.equal(migrated.clientId, clientId);
   await assert.rejects(exchangeDeviceCode({ grant: grant!, clientId, hostId,
     previous: { ...session, subject: "another-account" } }, mock, keys));
   await assert.rejects(requestDeviceCode("dynamic_agent_client", mock));

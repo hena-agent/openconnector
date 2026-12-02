@@ -11,11 +11,11 @@ let devicePolls = 0;
 
 globalThis.fetch = async function (input, init) {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
-  if (url.hostname === "auth.openai.com" || url.hostname === "api.openai.com") {
+  if (url.hostname === "auth.openai.com" || url.hostname === "api.openai.com" || url.hostname === "chatgpt.com") {
     if (url.href === "https://auth.openai.com/.well-known/jwks.json") return Response.json({ keys: [jwk] });
     if (url.href === "https://auth.openai.com/api/accounts/deviceauth/usercode") {
       const body = await new Request(url, init).json();
-      if (!/^oaiapp_[A-Za-z0-9_-]+$/.test(body.client_id)) return Response.json({ error: "not enabled" }, { status: 404 });
+      if (body.client_id !== "app_EMoamEEZ73f0CkXaXp7hrann") return Response.json({ error: "not enabled" }, { status: 404 });
       return Response.json({ device_auth_id: "browser-device-auth", user_code: "ABCD-EFGH", interval: "1" });
     }
     if (url.href === "https://auth.openai.com/api/accounts/deviceauth/token") {
@@ -32,24 +32,22 @@ globalThis.fetch = async function (input, init) {
       return new Response(null, { status: body.get("token") === "browser-secret-refresh" &&
         body.get("client_id") === "oaiapp_browser_fixture" ? 200 : 400 });
     }
-    if (url.href === "https://auth.openai.com/api/accounts/oauth/token") {
+    if (url.href === "https://auth.openai.com/api/accounts/oauth/token" || url.href === "https://auth.openai.com/oauth/token") {
       const body = await new Request(url, init).formData();
       const clientId = body.get("client_id");
       if (body.get("grant_type") === "authorization_code" &&
           body.get("redirect_uri") === "https://auth.openai.com/deviceauth/callback") {
         if (body.get("code") !== "device-code" || body.get("code_verifier") !== deviceVerifier ||
-            (clientId !== "oaiapp_browser_fixture" && clientId !== "oaiapp_browser_secondary")) {
-          return new Response(null, { status: 400 });
-        }
-        const secondary = clientId === "oaiapp_browser_secondary";
+            clientId !== "app_EMoamEEZ73f0CkXaXp7hrann") return new Response(null, { status: 400 });
         const content = `${encode({ alg: "RS256", kid: jwk.kid })}.${encode({
-          iss: "https://auth.openai.com", aud: clientId, sub: secondary ? "secondary-oauth-identity" : "browser-oauth-identity",
+          iss: "https://auth.openai.com", aud: clientId, sub: "browser-oauth-identity",
+          "https://api.openai.com/auth": { chatgpt_account_id: "browser-account" },
           exp: Math.floor(Date.now() / 1000) + 3600,
         })}`;
-        return Response.json({ token_type: "Bearer", access_token: secondary ? "browser-secret-device-secondary" : "browser-secret-device",
+        return Response.json({ token_type: "Bearer", access_token: "browser-secret-device",
           refresh_token: "browser-secret-refresh",
           id_token: `${content}.${sign("sha256", Buffer.from(content), privateKey).toString("base64url")}`,
-          expires_in: 3600, scope: "openid resource.invoke offline_access chatgpt.tokens.use.direct" });
+          expires_in: 3600, scope: "openid offline_access" });
       }
       const nonce = body.get("code");
       const secondary = clientId === "oaiapp_browser_secondary";
@@ -64,10 +62,7 @@ globalThis.fetch = async function (input, init) {
         id_token: `${content}.${sign("sha256", Buffer.from(content), privateKey).toString("base64url")}`,
         expires_in: 3600, scope: "openid resource.invoke offline_access chatgpt.tokens.use.direct" });
     }
-    if (url.href === "https://api.openai.com/v1/models" && new Headers(init?.headers).get("authorization") === "Bearer browser-secret-device-secondary") {
-      return Response.json({ models: [{ slug: "gpt-fixture-device-secondary", visibility: "list" }] });
-    }
-    if (url.href === "https://api.openai.com/v1/models" && new Headers(init?.headers).get("authorization") === "Bearer browser-secret-device") {
+    if (url.href === "https://chatgpt.com/backend-api/codex/models?client_version=0.160.0" && new Headers(init?.headers).get("authorization") === "Bearer browser-secret-device") {
       return Response.json({ models: [{ slug: "gpt-fixture-device", visibility: "list" }] });
     }
     if (url.href === "https://api.openai.com/v1/models" && new Headers(init?.headers).get("authorization") === "Bearer browser-secret-secondary") {

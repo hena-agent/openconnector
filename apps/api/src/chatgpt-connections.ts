@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { ConnectionUnavailable } from "./byok.js";
 import { insertCompanyConnection } from "./company-connections.js";
-import { clientIdPattern, refreshChatgpt, revokeChatgpt, type Registration, type Session } from "./providers/chatgpt-auth.js";
+import { chatgptCodexResource, chatgptResource, refreshChatgpt, revokeChatgpt, savedClientIdPattern, type Registration, type Session } from "./providers/chatgpt-auth.js";
 import { decryptCredential, encryptCredential } from "./secrets.js";
 import { transaction } from "./store.js";
 
@@ -28,7 +28,7 @@ async function current(client: Pool | PoolClient, key: Buffer, project: string, 
   `, [project, id]);
   if (!row?.credential) throw new ConnectionUnavailable();
   const saved = JSON.parse(decryptCredential(key, id, row.credential)) as Registration | Session;
-  if (!clientIdPattern.test(saved.clientId) || !saved.subject || !saved.hostId) throw new ConnectionUnavailable();
+  if (!savedClientIdPattern.test(saved.clientId) || !saved.subject || !saved.hostId) throw new ConnectionUnavailable();
   return { saved, disabled: row.disabled_at !== null, revision: row.oauth_revision };
 }
 
@@ -38,15 +38,15 @@ export async function chatgptRegistration(pool: Pool, key: Buffer, project: stri
 }
 
 export async function saveChatgptConnection(pool: Pool, key: Buffer, project: string, name: string, session: Session,
-  existing?: { id: string; revision: number }) {
+  existing?: { id: string; revision: number }, allowClientChange = false) {
   return transaction(pool, async (client) => {
     const { rows: [row] } = await client.query<{ workspace_id: string }>("SELECT workspace_id FROM projects WHERE id=$1", [project]);
     if (!row) throw new ConnectionUnavailable();
     let id: string;
     if (existing) {
       const { saved, revision } = await current(client, key, project, existing.id, true);
-      if (revision !== existing.revision || saved.clientId !== session.clientId ||
-          saved.subject !== session.subject || saved.hostId !== session.hostId) {
+      if (revision !== existing.revision || saved.subject !== session.subject || saved.hostId !== session.hostId ||
+          (!allowClientChange && saved.clientId !== session.clientId)) {
         throw new ConnectionUnavailable();
       }
       id = existing.id;
@@ -90,11 +90,12 @@ export function chatgptAccess(pool: Pool, key: Buffer, request: typeof fetch = f
       return await transaction(pool, async (client) => {
         const { saved, disabled } = await current(client, key, project, id, true);
         if (disabled || !("accessToken" in saved) || !saved.models.includes(model) || signal.aborted) throw new ConnectionUnavailable();
-        if (saved.expiresAt > Date.now() + 60_000) return saved.accessToken;
+        const baseUrl = saved.clientId.startsWith("app_") ? chatgptCodexResource : chatgptResource;
+        if (saved.expiresAt > Date.now() + 60_000) return { token: saved.accessToken, baseUrl, accountId: saved.accountId };
         const next = await refreshChatgpt(saved, signal, request);
         await client.query("UPDATE chatgpt_connections SET credential=$2 WHERE id=$1",
           [id, encryptCredential(key, id, JSON.stringify(next))]);
-        return next.accessToken;
+        return { token: next.accessToken, baseUrl, accountId: next.accountId };
       });
     } catch { throw new ConnectionUnavailable(); }
   };

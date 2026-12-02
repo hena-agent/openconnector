@@ -268,16 +268,11 @@ function OpenAIAuthTabs({ locale, typePath, plan }: Localized & { typePath: stri
   </nav>;
 }
 
-function chatgptPreviewNotice(locale: Locale) {
-  return words(locale)("ChatGPT OAuth 연결과 사용은 로컬 콘솔에서만 지원됩니다.",
-    "Connecting and using ChatGPT OAuth is supported only in the local console.");
-}
-
 export function Routing({ locale, routes, workspace, project: pid, projects, connections, workspaceConnections,
-  company, byok, type, selected, model, chatgpt, allowChatgptPreview, connection, planModels }: Localized & {
+  company, byok, type, selected, model, chatgpt, allowChatgpt, localChatgpt, connection, planModels }: Localized & {
   routes: ConsoleRoute[]; workspace: string; project?: string; projects?: ProjectSummary[];
   connections: CompanyConnection[]; workspaceConnections: WorkspaceConnection[]; company: boolean; byok: boolean; type?: string; selected?: string; model?: string;
-  chatgpt: boolean; allowChatgptPreview: boolean; connection?: string; planModels: { id: string; models: string[] | null }[];
+  chatgpt: boolean; allowChatgpt: boolean; localChatgpt: boolean; connection?: string; planModels: { id: string; models: string[] | null }[];
 }) {
   const t = words(locale);
   const workspacePath = workspaceConnectionsUrl(locale, workspace);
@@ -332,7 +327,7 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
     <div className="columns">
       <div className="provider-side">
         <CompanyConnections locale={locale} project={pid} workspace={workspace} provider={kindId} company={company}
-          connections={providerConnections} workspaceConnections={workspaceConnections} allowChatgptPreview={allowChatgptPreview}
+          connections={providerConnections} workspaceConnections={workspaceConnections} allowChatgpt={allowChatgpt} localChatgpt={localChatgpt}
         planPath={plan && edit ? `${planPath}&model=${edit.id}` : planPath} selectedConnection={selectedConnection} />
       <section className="panel" aria-labelledby="configured-models-title">
         <h2 id="configured-models-title">{t("연결된 모델", "Configured models")}</h2>
@@ -380,8 +375,7 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
       </section>}
       </div>
       <section className="panel" id="provider-form"><h2>{edit ? t("모델 편집", "Edit model") : t("모델 추가", "Add a model")}</h2>
-      {plan && !allowChatgptPreview ? <p className="help">{chatgptPreviewNotice(locale)}</p> :
-       projectOnlyProvider ? <p className="help">{t("이 인증 방식은 프로젝트 전용 설정에서 연결합니다.", "This authentication method is configured in project-specific settings.")}</p> :
+      {projectOnlyProvider ? <p className="help">{t("이 인증 방식은 프로젝트 전용 설정에서 연결합니다.", "This authentication method is configured in project-specific settings.")}</p> :
        !available.length ? <p className="help"><a href="#company-connections">{t("먼저 공급자 연결을 추가하세요.", "Add a provider connection first.")}</a></p> :
       plan && !models.length ? <p className="help">{t("이 연결에 선택할 모델이 없습니다. ChatGPT 계정의 플랜 권한을 확인하고 다시 연결하세요.",
         "This connection has no selectable models. Check the ChatGPT account’s plan access and connect again.")}</p> :
@@ -435,9 +429,9 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
     </div></>;
 }
 function CompanyConnections({ locale, project, workspace, provider, company, connections, workspaceConnections, planPath, selectedConnection,
-  allowChatgptPreview }: Localized & {
+  allowChatgpt, localChatgpt }: Localized & {
   project?: string; workspace: string; provider: ProviderId; company: boolean; connections: CompanyConnection[]; planPath: string; selectedConnection?: string;
-  workspaceConnections: WorkspaceConnection[]; allowChatgptPreview: boolean;
+  workspaceConnections: WorkspaceConnection[]; allowChatgpt: boolean; localChatgpt: boolean;
 }) {
   const t = words(locale);
   const keyLabel = `${providers[provider].name} API ${t("키", "key")}`;
@@ -447,9 +441,9 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
   const managedConnections = new Map(workspaceConnections.map((connection) => [connection.id, connection]));
   return <section className="panel" id="company-connections" aria-labelledby="company-connections-title">
     <h2 id="company-connections-title">{t("공급자 연결", "Provider connections")}</h2>
-    {chatgpt ? !allowChatgptPreview ? <p className="help">{chatgptPreviewNotice(locale)}</p> : !project ?
-      <p className="help">{t("로컬 콘솔의 프로젝트 전용 설정에서 ChatGPT 계정을 연결하세요.",
-        "Connect a ChatGPT account in the local console’s project-specific settings.")}</p> : <>
+    {chatgpt ? !project ?
+      <p className="help">{t("프로젝트 전용 설정에서 ChatGPT 계정을 연결하세요.",
+        "Connect a ChatGPT account in the project-specific settings.")}</p> : <>
       <p className="help">{t("ChatGPT 계정으로 로그인하면 이 프로젝트에서 사용할 수 있는 모델을 보여 줍니다.",
         "Sign in to ChatGPT to see the models this project can use.")}</p>
       <p className="help">{t("Connector의 금액·출력 상한이 적용되지 않습니다. ChatGPT에서 한도를 설정하고 한도 초과 시 크레딧 사용을 끄세요.",
@@ -471,20 +465,20 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
       {connection.auth_mode === "chatgpt-oauth" ? <>
         <small className={`status ${connection.disabled_at ? "unavailable" : "ready"}`}>
           {connection.disabled_at ? t("연결 해제됨", "Disconnected") : t("연결됨", "Connected")}</small>
-         {allowChatgptPreview && !connection.disabled_at && <Link href={`${planPath}&connection=${connection.id}#provider-form`}
+         {allowChatgpt && !connection.disabled_at && <Link href={`${planPath}&connection=${connection.id}#provider-form`}
         aria-current={selectedConnection === connection.id ? "true" : undefined}>
           {selectedConnection === connection.id ? t("선택한 계정", "Selected account") : t("이 계정의 모델 보기", "Choose this account")}</Link>}
-          {project && company && allowChatgptPreview && <div className="buttons">
-          <form action={connectChatgpt.bind(null, locale, project)}>
+          {project && company && <div className="buttons">
+          {localChatgpt && <form action={connectChatgpt.bind(null, locale, project)}>
             <input type="hidden" name="connection_id" value={connection.id} />
             <button>{t("다시 로그인", "Sign in again")}</button>
-          </form>
+          </form>}
           {!connection.disabled_at && <form action={removeChatgptSession.bind(null, locale, project)}>
             <input type="hidden" name="connection_id" value={connection.id} />
             <button>{t("연결 해제", "Disconnect")}</button>
           </form>}
          </div>}
-          {project && company && allowChatgptPreview && <details className="advanced">
+          {project && company && <details className="advanced" open={!localChatgpt || undefined}>
             <summary>{t("기기 코드로 로그인", "Sign in with a device code")}</summary>
             <ChatGPTDeviceLogin locale={locale} project={project} connection={connection.id} />
           </details>}
@@ -520,14 +514,14 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
           </form>
         </details>}
     </li>; })}</ul> : <p className="empty">{t("등록된 공급자 연결이 없습니다.", "No provider connections yet.")}</p>}
-     {project && chatgpt && allowChatgptPreview && (company ? <>
-      <form className="form connection-form" action={connectChatgpt.bind(null, locale, project)}>
+     {project && chatgpt && (company ? <>
+      {localChatgpt && <form className="form connection-form" action={connectChatgpt.bind(null, locale, project)}>
        <Input label={t("연결 이름 (선택)", "Connection name (optional)")} name="name" optional />
        <label className="check"><input type="checkbox" name="accept_policy" value="yes" required />
          {t("이 프로젝트에서 ChatGPT 플랜 한도를 사용합니다.", "Use this ChatGPT plan’s limits for this project.")}</label>
        <button className="primary">{t("ChatGPT로 계속", "Continue with ChatGPT")}</button>
-      </form>
-      <details className="advanced">
+      </form>}
+      <details className="advanced" open={!localChatgpt || undefined}>
         <summary>{t("기기 코드로 로그인", "Sign in with a device code")}</summary>
         <ChatGPTDeviceLogin locale={locale} project={project} requirePolicy />
       </details>

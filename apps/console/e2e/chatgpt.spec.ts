@@ -128,7 +128,7 @@ test.describe("hosted console", () => {
     await page.getByRole("menuitem", { name: "OpenAI", exact: true }).click();
     await page.getByRole("link", { name: "ChatGPT sign-in" }).click();
     await expect(page.getByRole("link", { name: "ChatGPT sign-in" })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("region", { name: "Provider connections" })).toContainText("supported only in the local console");
+    await expect(page.getByRole("region", { name: "Provider connections" })).toContainText("project-specific settings");
     await expect(page.getByRole("region", { name: "Configured models" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Continue with ChatGPT" })).toHaveCount(0);
 
@@ -137,8 +137,12 @@ test.describe("hosted console", () => {
     await page.getByRole("button", { name: "Create project" }).click();
     await page.getByRole("link", { name: "ChatGPT sign-in" }).click();
     await expect(page.getByRole("link", { name: "ChatGPT sign-in" })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("region", { name: "Provider connections" })).toContainText("supported only in the local console");
-    await expect(page.getByRole("region", { name: "Configured models" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Continue with ChatGPT" })).toHaveCount(0);
+    await expect(page.getByText("Sign in with a device code", { exact: true })).toBeVisible();
+    await page.getByRole("checkbox", { name: "Use this ChatGPT plan’s limits for this project." }).check();
+    await page.getByRole("button", { name: "Get a device code" }).click();
+    await expect(page.getByText("ABCD-EFGH", { exact: true })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "ChatGPT connected." })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-fixture-device");
   });
 });
