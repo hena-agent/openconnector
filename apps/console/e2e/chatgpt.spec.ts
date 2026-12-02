@@ -93,6 +93,15 @@ test("connects ChatGPT, saves a model, and manages the same connection from Open
   await expect(connections.getByText("ChatGPT production account", { exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-fixture-secondary-account");
   expect(await page.content()).not.toContain("browser-secret");
+  const production = connections.getByRole("listitem").filter({ hasText: "ChatGPT production account" });
+  await production.getByText("Sign in with a device code", { exact: true }).click();
+  await production.getByRole("button", { name: "Get a device code" }).click();
+  await expect(production.getByText("ABCD-EFGH", { exact: true })).toBeVisible();
+  await expect(production.getByRole("link", { name: /codex\/device/ })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`connection=${connectionId}`));
+  expect(new URL(page.url()).searchParams.get("connection")).toBe(connectionId);
+  await expect(page.getByRole("status").filter({ hasText: "ChatGPT connected." })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-fixture-device");
   await page.getByRole("navigation", { name: "OpenAI authentication" }).getByRole("link", { name: "OpenAI API key" }).click();
   await expect(page.getByLabel("OpenAI API key", { exact: true })).toBeVisible();
 });

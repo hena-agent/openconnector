@@ -9,6 +9,7 @@ import { FilterPicker, LanguagePicker, ProjectSwitcher, ProviderPicker, Workspac
 import { QuickStart } from "./quick-start";
 import { CopyExample } from "./copy-example";
 import { DeleteModel } from "./delete-model";
+import { ChatGPTDeviceLogin } from "./chatgpt-device";
 import { requestStates } from "../lib/usage";
 import { accessOnly } from "../lib/server";
 
@@ -483,6 +484,10 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
             <button>{t("연결 해제", "Disconnect")}</button>
           </form>}
          </div>}
+          {project && company && allowChatgptPreview && <details className="advanced">
+            <summary>{t("기기 코드로 로그인", "Sign in with a device code")}</summary>
+            <ChatGPTDeviceLogin locale={locale} project={project} connection={connection.id} />
+          </details>}
       </>
         : connection.auth_mode === "workload-identity" ? <small>{t("워크로드 ID · OAuth · 인증 미확인", "Workload identity · OAuth · Authentication unverified")}</small>
         : <small className={`status ${connection.api_key_verified_at ? "ready" : "unknown"}`}>
@@ -515,12 +520,18 @@ function CompanyConnections({ locale, project, workspace, provider, company, con
           </form>
         </details>}
     </li>; })}</ul> : <p className="empty">{t("등록된 공급자 연결이 없습니다.", "No provider connections yet.")}</p>}
-     {project && chatgpt && allowChatgptPreview && (company ? <form className="form connection-form" action={connectChatgpt.bind(null, locale, project)}>
-      <Input label={t("연결 이름 (선택)", "Connection name (optional)")} name="name" optional />
-      <label className="check"><input type="checkbox" name="accept_policy" value="yes" required />
-        {t("이 프로젝트에서 ChatGPT 플랜 한도를 사용합니다.", "Use this ChatGPT plan’s limits for this project.")}</label>
-      <button className="primary">{t("ChatGPT로 계속", "Continue with ChatGPT")}</button>
-     </form> : <p className="help">{t("환경 설정에서 연결 암호화 키를 설정하세요.", "Configure the connection encryption key in Environment.")}</p>)}
+     {project && chatgpt && allowChatgptPreview && (company ? <>
+      <form className="form connection-form" action={connectChatgpt.bind(null, locale, project)}>
+       <Input label={t("연결 이름 (선택)", "Connection name (optional)")} name="name" optional />
+       <label className="check"><input type="checkbox" name="accept_policy" value="yes" required />
+         {t("이 프로젝트에서 ChatGPT 플랜 한도를 사용합니다.", "Use this ChatGPT plan’s limits for this project.")}</label>
+       <button className="primary">{t("ChatGPT로 계속", "Continue with ChatGPT")}</button>
+      </form>
+      <details className="advanced">
+        <summary>{t("기기 코드로 로그인", "Sign in with a device code")}</summary>
+        <ChatGPTDeviceLogin locale={locale} project={project} requirePolicy />
+      </details>
+     </> : <p className="help">{t("환경 설정에서 연결 암호화 키를 설정하세요.", "Configure the connection encryption key in Environment.")}</p>)}
      {company && !vertex && !chatgpt &&
        <WorkspaceKeyForm key={provider} locale={locale} workspace={workspace} provider={provider} project={project} />}
     {!company && !chatgpt ? <p className="help"><Link href={url(locale, "settings", project)}>
