@@ -1,6 +1,6 @@
+import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { ConnectionUnavailable } from "./byok.js";
-import { insertCompanyConnection } from "./company-connections.js";
 import { chatgptCodexResource, chatgptResource, refreshChatgpt, revokeChatgpt, savedClientIdPattern, type Registration, type Session } from "./providers/chatgpt-auth.js";
 import { decryptCredential, encryptCredential } from "./secrets.js";
 import { transaction } from "./store.js";
@@ -74,19 +74,12 @@ async function save(pool: Pool, key: Buffer, scope: Scope, name: string, session
         throw new ConnectionUnavailable();
       }
       id = existing.id;
-      await client.query(`UPDATE chatgpt_connections SET credential=$2,disabled_at=NULL,oauth_registration=NULL,
-        oauth_models=$3,oauth_revision=oauth_revision+1 WHERE id=$1`,
-        [id, encryptCredential(key, id, JSON.stringify(session)), session.models]);
+      await client.query("SELECT console_update_chatgpt_connection($1,$2,$3,$4,$5)",
+        [id, encryptCredential(key, id, JSON.stringify(session)), session.models, project, project ? null : workspace]);
     } else {
-      id = await insertCompanyConnection(client, { workspaceId: workspace, projectId: project, provider: "openai-chatgpt",
-        name, key, credential: JSON.stringify(session), authMode: "chatgpt-oauth", oauthModels: session.models });
-    }
-    if (project) {
-      await client.query("INSERT INTO console_actions (project_id,action,target_id) VALUES ($1,$2,$3)",
-        [project, existing ? "company_connection_rotated" : "company_connection_created", id]);
-    } else {
-      await client.query("INSERT INTO console_actions (workspace_id,action,target_id) VALUES ($1,$2,$3)",
-        [workspace, existing ? "company_connection_rotated" : "company_connection_created", id]);
+      id = randomUUID();
+      await client.query("SELECT console_create_chatgpt_connection($1,$2,$3,$4,$5,$6)",
+        [id, workspace, project, name, encryptCredential(key, id, JSON.stringify(session)), session.models]);
     }
     return id;
   });
@@ -106,8 +99,7 @@ async function disconnect(pool: Pool, key: Buffer, scope: Scope, id: string, req
     if (disabled) return null;
     const revoked = "refreshToken" in saved && await revokeChatgpt(saved, request);
     const { clientId, subject, hostId } = saved;
-    await client.query(`UPDATE chatgpt_connections SET disabled_at=clock_timestamp(),credential=NULL,
-      oauth_registration=$2,oauth_models=NULL,oauth_revision=oauth_revision+1 WHERE id=$1`,
+    await client.query("SELECT console_disable_chatgpt_connection($1,$2)",
       [id, encryptCredential(key, id, JSON.stringify({ clientId, subject, hostId }))]);
     return revoked;
   });
@@ -121,8 +113,8 @@ export const disconnectWorkspaceChatgpt = (pool: Pool, key: Buffer, workspace: s
 export async function chatgptInventory(pool: Pool, project: string) {
   const { rows } = await pool.query<{ id: string; models: string[] | null }>(`
     SELECT c.id,c.oauth_models AS models
-    FROM projects p JOIN connections c ON c.workspace_id=p.workspace_id
-    WHERE p.id=$1 AND c.provider='openai-chatgpt' AND c.disabled_at IS NULL AND (
+    FROM projects p JOIN chatgpt_connections c ON c.workspace_id=p.workspace_id
+    WHERE p.id=$1 AND c.disabled_at IS NULL AND (
       EXISTS (SELECT 1 FROM project_company_connections a
         WHERE a.workspace_id=p.workspace_id AND a.project_id=p.id AND a.connection_id=c.id)
       OR EXISTS (SELECT 1 FROM workspace_company_connections w
@@ -135,7 +127,7 @@ export async function chatgptInventory(pool: Pool, project: string) {
 export async function chatgptWorkspaceInventory(pool: Pool, workspace: string) {
   const { rows } = await pool.query<{ id: string; models: string[] | null }>(`
     SELECT c.id,c.oauth_models AS models
-    FROM workspace_company_connections w JOIN connections c ON c.id=w.connection_id
+    FROM workspace_company_connections w JOIN chatgpt_connections c ON c.id=w.connection_id
     WHERE w.workspace_id=$1 AND w.provider='openai-chatgpt' AND c.disabled_at IS NULL
   `, [workspace]);
   return rows;

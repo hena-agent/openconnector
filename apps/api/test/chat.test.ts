@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -521,10 +521,13 @@ async function fixture(t: TestContext, fetch: ProviderFetch, budgets: {
 test("existing model IDs gain a preferred ID only when it resolves to the same connection", options, async (t) => {
   const f = await fixture(t, async () => { throw new Error("Unexpected generation"); }, { beforePreferredIds: true });
   const oauthModel = "fixture-oauth";
-  const session = { clientId: "oaiapp_fixture", subject: "fixture-subject", hostId: await chatgptHost(f.pool),
-    accessToken: "fixture", refreshToken: "fixture", idToken: "fixture", expiresAt: Date.now() + 3600_000,
-    models: [oauthModel, providerModel] };
-  const connectionId = await saveChatgptConnection(f.pool, f.encryptionKey, f.project.projectId, "OAuth fixture", session);
+  const connectionId = randomUUID();
+  await f.pool.query(`INSERT INTO connections (id,workspace_id,provider,payer,credential,auth_mode,oauth_models)
+    VALUES ($1,$2,'openai-chatgpt','company','fixture','chatgpt-oauth',$3)`,
+  [connectionId, f.project.workspaceId, [oauthModel, providerModel]]);
+  await f.pool.query(`INSERT INTO project_company_connections (workspace_id,project_id,connection_id,provider,name)
+    VALUES ($1,$2,$3,'openai-chatgpt','OAuth fixture')`,
+  [f.project.workspaceId, f.project.projectId, connectionId]);
   for (const [alias, model] of [["chat/chatgpt", oauthModel], ["chat/conflict", providerModel]]) {
     await f.pool.query(`INSERT INTO project_models (id,workspace_id,project_id,provider,connection_id,
       alias,provider_model,price_version,input_rate,output_rate,context_limit,output_limit)
