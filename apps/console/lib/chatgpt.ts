@@ -29,7 +29,7 @@ export type DevicePoll =
   | { status: "pending" }
   | { status: "connected"; href: string }
   | { status: "expired" }
-  | { status: "failed" };
+  | { status: "failed"; stage?: string; detail?: string };
 
 export async function startChatgpt(project: string, locale: Locale, adminSession: string, connection: string | undefined, name: string) {
   const key = companyKey();
@@ -137,14 +137,17 @@ export async function pollChatgptDevice(id: string): Promise<DevicePoll> {
   }
   if (attempt.busy) return { status: "pending" };
   attempt.busy = true;
+  let stage = "poll";
   try {
     const grant = await pollDeviceCode(attempt.deviceAuthId, attempt.userCode);
     if (!grant) return { status: "pending" };
     if (!(await adminKeyActive(attempt.adminSession))) { deviceAttempts.delete(id); return { status: "expired" }; }
+    stage = "exchange";
     const key = companyKey();
-    if (!key) throw new Error();
+    if (!key) throw new Error("connection encryption is not configured");
     const session = await exchangeDeviceCode({ grant, clientId: attempt.clientId, hostId: attempt.hostId, previous: attempt.previous });
     if (!(await adminKeyActive(attempt.adminSession))) { deviceAttempts.delete(id); return { status: "expired" }; }
+    stage = "save";
     const connection = "project" in attempt.scope
       ? await saveChatgptConnection(db(), key, attempt.scope.project, attempt.name, session, attempt.previous, true)
       : await saveWorkspaceChatgptConnection(db(), key, attempt.scope.workspace, attempt.name, session, attempt.previous, true);
@@ -154,9 +157,11 @@ export async function pollChatgptDevice(id: string): Promise<DevicePoll> {
       : workspaceConnectionsUrl(attempt.locale, attempt.scope.workspace);
     return { status: "connected", href: `${base}` +
       `?type=chat&provider=openai&auth=chatgpt&notice=chatgpt-connected&connection=${connection}` };
-  } catch {
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : undefined;
+    console.error("ChatGPT device poll failed at", stage, error);
     deviceAttempts.delete(id);
-    return { status: "failed" };
+    return { status: "failed", stage, detail };
   } finally {
     if (deviceAttempts.get(id) === attempt) attempt.busy = false;
   }
