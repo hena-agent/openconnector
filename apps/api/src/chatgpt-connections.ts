@@ -21,21 +21,13 @@ export async function chatgptHost(pool: Pool) {
   return `urn:uuid:${row.id}`;
 }
 
-async function current(client: Pool | PoolClient, key: Buffer, scope: Scope, id: string, lock = false) {
+async function current(client: Pool | PoolClient, key: Buffer, scope: Scope, id: string, _lock = false) {
   const project = "project" in scope;
-  const { rows: [row] } = await client.query<{ credential: string; disabled_at: Date | null; oauth_revision: number }>(`
-    SELECT coalesce(c.credential,c.oauth_registration) AS credential,c.disabled_at,c.oauth_revision
-    FROM ${project ? "projects p JOIN chatgpt_connections c ON c.workspace_id=p.workspace_id AND c.id=$2"
-      : "chatgpt_connections c JOIN workspace_company_connections w ON (w.workspace_id,w.connection_id,w.provider)=(c.workspace_id,c.id,c.provider)"}
-    WHERE ${project
-      ? `p.id=$1 AND (
-          EXISTS (SELECT 1 FROM project_company_connections a
-            WHERE a.workspace_id=p.workspace_id AND a.project_id=p.id AND a.connection_id=c.id)
-          OR EXISTS (SELECT 1 FROM workspace_company_connections w
-            WHERE w.workspace_id=p.workspace_id AND w.connection_id=c.id))`
-      : "w.workspace_id=$1 AND c.id=$2"}
-    ${lock ? "FOR UPDATE OF c" : ""}
-  `, [project ? scope.project : scope.workspace, id]);
+  const { rows: [row] } = await client.query<{ credential: string; disabled_at: Date | null; oauth_revision: number }>(
+    project
+      ? "SELECT credential,disabled_at,oauth_revision FROM console_chatgpt_project_connection($1,$2)"
+      : "SELECT credential,disabled_at,oauth_revision FROM console_chatgpt_workspace_connection($1,$2)",
+    [project ? scope.project : scope.workspace, id]);
   if (!row?.credential) throw new ConnectionUnavailable();
   const saved = JSON.parse(decryptCredential(key, id, row.credential)) as Registration | Session;
   if (!savedClientIdPattern.test(saved.clientId) || !saved.subject || !saved.hostId) throw new ConnectionUnavailable();
