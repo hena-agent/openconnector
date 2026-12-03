@@ -14,17 +14,20 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 function command(base: string, path: string, route: ConsoleRoute, locale: Locale) {
   const model = route.alias;
   const t = words(locale);
-  const body = route.capability === "chat"
-    ? { model, messages: [{ role: "user", content: route.provider === "opencode-go"
-      ? t("TypeScript에서 중복을 제거하는 짧은 함수를 작성해 주세요.", "Write a short TypeScript function to deduplicate an array.")
-      : t("짧게 인사해 주세요.", "Say hello briefly.") }],
-      stream: true, max_completion_tokens: Math.min(32, route.output_limit ?? 32) }
-    : route.capability === "image"
-      ? { model, prompt: t("흰 배경의 파란 정사각형", "A blue square on a white background"), response_format: "url" }
-      : { model, voice: route.voice_alias, input: t("안녕하세요.", "Hello.").slice(0, route.max_text_length ?? undefined) };
+  const responses = route.provider === "openai-chatgpt";
+  const body = responses
+    ? { model, input: t("짧게 인사해 주세요.", "Say hello briefly."), stream: true }
+    : route.capability === "chat"
+      ? { model, messages: [{ role: "user", content: route.provider === "opencode-go"
+        ? t("TypeScript에서 중복을 제거하는 짧은 함수를 작성해 주세요.", "Write a short TypeScript function to deduplicate an array.")
+        : t("짧게 인사해 주세요.", "Say hello briefly.") }],
+        stream: true, max_completion_tokens: Math.min(32, route.output_limit ?? 32) }
+      : route.capability === "image"
+        ? { model, prompt: t("흰 배경의 파란 정사각형", "A blue square on a white background"), response_format: "url" }
+        : { model, voice: route.voice_alias, input: t("안녕하세요.", "Hello.").slice(0, route.max_text_length ?? undefined) };
   const option = route.capability === "chat" ? " --no-buffer" : "";
   const lines = [
-    `curl --silent --show-error --fail-with-body${option} ${shellQuote(`${base}${path}`)}`,
+    `curl --silent --show-error --fail-with-body${option} ${shellQuote(`${base}${responses ? "/responses" : path}`)}`,
     '  -H "Authorization: Bearer $CONNECTOR_API_KEY"',
     ...(route.provider === "opencode-go" ? ['  -H "x-opencode-session: $CONNECTOR_SESSION_ID"'] : []),
     "  -H 'Content-Type: application/json'",
@@ -50,7 +53,8 @@ export function QuickStart({ locale, project, routes, apiBase, byok }: {
       </div>
       {examples.map(({ capability, ko, en, path }) => {
         const label = t(ko, en);
-        const route = routes.find((model) => model.capability === capability && model.is_default);
+        const route = routes.find((model) => model.capability === capability && model.is_default) ??
+          (capability === "chat" ? routes.find((model) => model.provider === "openai-chatgpt" && !model.disabled_at) : undefined);
         if (!route || route.disabled_at || (route.byok_connection_id && !byok) || (capability === "speech" && !route.voice_alias)) {
           return <div className="example-unavailable" key={capability}><strong>{label}</strong>
             <Link href={`${url(locale, "providers", project)}?type=${capability}`}>
