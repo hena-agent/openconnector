@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quick start — OpenConnector</title><link rel="stylesheet" href="/site.css"></head><body>
+<header class="header"><nav class="wrap nav" aria-label="Main navigation"><a class="brand" href="/en"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M5.3 18.7 18.7 5.3"/></svg></span><span>openconnector<span class="brand-dot">.</span></span></a><div class="navlinks"><a href="/en/docs">Docs</a><a href="/en/docs/sdks">SDK integrations</a><a class="language" href="/docs" lang="ko" hreflang="ko"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span>한국어</span></a><a class="nav-console" href="/console"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9 3.5v17M9 9h11.5"/></svg><span>Console</span></a></div></nav></header>
+<div class="wrap docs-layout"><aside class="sidebar" aria-label="Documentation navigation"><strong>DOCUMENTATION</strong><a href="/en/docs" aria-current="page">Quick start</a><a href="/en/docs/sdks">SDK integrations</a><a href="/en/docs/ai-sdk">Vercel AI SDK</a><a href="/en/docs/api">API guide</a></aside><main class="doc"><div class="eyebrow">01 / GET STARTED</div><h1>Your first call,<br>step by step.</h1><p class="lead">Keep provider keys out of your apps. Create a project key in the console and connect your preferred client.</p>
+<h2>1. Create a project key</h2><p>In the <a href="/console">Console</a>, create a workspace, register a provider connection and model, then create a project and issue an API key. Keep it in a secure server-side environment variable, never in browser code or a repository.</p><pre><code>export CONNECTOR_API_KEY="your_project_key"
+export CONNECTOR_BASE_URL="https://connector.bvlt.run/api/v1"</code></pre><p>For local development, use <code>http://127.0.0.1:3000/v1</code>. The local console is at <code>http://connector.localhost:3040</code>.</p>
+<h2>2. Find an available model</h2><p>List the models and aliases available to your project. Replace <code>chat/primary</code> in examples with an ID returned by your project.</p><pre><code>curl -sS "$CONNECTOR_BASE_URL/models" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY"</code></pre>
+<h2>3. Stream text</h2><pre><code>curl -NsS "$CONNECTOR_BASE_URL/chat/completions" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"chat/primary","messages":[{"role":"user","content":"Hello!"}],"stream":true,"max_completion_tokens":64}'</code></pre><p>This request may incur provider charges. HTTP requests may omit the model to use the project default; if your SDK requires one, use a returned model ID.</p><p>Use your preferred client: OpenAI JS/TS or Python, Vercel AI SDK, or LangChain. The guide also covers Pi and OpenCode.</p><a class="button" href="/en/docs/sdks">Explore SDK examples</a>
+<h2>4. Generate images and speech</h2><div class="note"><p><strong>Deployment note:</strong> connector.bvlt.run currently supports text only. Images and speech require a deployment with storage, a worker, and the relevant provider connections enabled.</p></div><p>When enabled, the standard <code>/images/generations</code> and <code>/audio/speech</code> endpoints return an image and MP3 bytes respectively. For longer operations, use the jobs API:</p><pre><code>curl -sS "$CONNECTOR_BASE_URL/jobs/images" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY" \
+  -H "Idempotency-Key: $(openssl rand -hex 16)" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"A ceramic lamp on a table"}'
+
+curl -sS "$CONNECTOR_BASE_URL/jobs/speech" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY" \
+  -H "Idempotency-Key: $(openssl rand -hex 16)" \
+  -H "Content-Type: application/json" \
+  -d '{"input":"Hello.","voice":"narrator-ko"}'
+
+curl -sS "$CONNECTOR_BASE_URL/jobs/$JOB_ID" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY"</code></pre><p>Set <code>JOB_ID</code> to the returned job ID. Retry an uncertain submission with the same idempotency key and body to avoid duplicate generation. Result URLs expire; query the job again for a fresh URL.</p>
+<h2>5. Check usage and budgets</h2><p>Review requests and monthly budgets in the <a href="/console">Console</a>, or query recent project usage:</p><pre><code>curl -sS "$CONNECTOR_BASE_URL/usage" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY"</code></pre><p>Monthly budgets use UTC. An estimated upper bound is reserved before calling the provider. See the <a href="/en/docs/api">API guide</a> for details.</p></main></div><footer class="footer"><div class="wrap"><span>openconnector.</span><span>Documentation / Getting started</span></div></footer></body></html>

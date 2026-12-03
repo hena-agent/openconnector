@@ -1,0 +1,74 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SDK integrations — OpenConnector</title><link rel="stylesheet" href="/site.css"></head><body>
+<header class="header"><nav class="wrap nav" aria-label="Main navigation"><a class="brand" href="/en"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M5.3 18.7 18.7 5.3"/></svg></span><span>openconnector<span class="brand-dot">.</span></span></a><div class="navlinks"><a href="/en/docs">Docs</a><a href="/en/docs/sdks">SDK integrations</a><a class="language" href="/docs/sdks" lang="ko" hreflang="ko"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span>한국어</span></a><a class="nav-console" href="/console"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9 3.5v17M9 9h11.5"/></svg><span>Console</span></a></div></nav></header>
+<div class="wrap docs-layout"><aside class="sidebar" aria-label="Documentation navigation"><strong>DOCUMENTATION</strong><a href="/en/docs">Quick start</a><a href="/en/docs/sdks" aria-current="page">SDK integrations</a><a href="/en/docs/ai-sdk">Vercel AI SDK</a><a href="/en/docs/api">API guide</a></aside><main class="doc"><div class="eyebrow">02 / INTEGRATE</div>
+<h1>SDK integrations</h1>
+<p class="lead">Use the official OpenAI SDK in Node.js or Python, keep your Vercel AI SDK or LangChain integration, or connect a coding tool like Pi or OpenCode. They all use the same project key.</p>
+<p><a href="#openai-js">OpenAI JS/TS</a> · <a href="#openai-python">OpenAI Python</a> · <a href="/en/docs/ai-sdk">Vercel AI SDK</a> · <a href="#langchain">LangChain Python</a> · <a href="#tools">Coding tools</a></p>
+<h2>Shared settings</h2>
+<p>Create a project key using the <a href="/en/docs">quick start</a>. Set these variables on your app server, using a text model ID returned by <code>GET /models</code>. For a local gateway, use <code>http://127.0.0.1:3000/v1</code>.</p>
+<pre><code>export CONNECTOR_BASE_URL="https://connector.bvlt.run/api/v1"
+export CONNECTOR_API_KEY="your_project_key"
+export CONNECTOR_MODEL="your_project_text_model_id"</code></pre>
+<h2 id="openai-js">OpenAI SDK · JavaScript / TypeScript</h2>
+<p>Install with <code>pnpm add openai</code> and run this example in a Node.js ES module. It requests text using Responses.</p>
+<pre><code>import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: process.env.CONNECTOR_BASE_URL,
+  apiKey: process.env.CONNECTOR_API_KEY,
+});
+const model = process.env.CONNECTOR_MODEL;
+if (!model) throw new Error("CONNECTOR_MODEL is required");
+const response = await client.responses.create({
+  model,
+  input: "Say hello in one line.",
+});
+console.log(response.output_text);</code></pre>
+<p>The JS/TS SDK was tested with regular and streaming Chat Completions and Responses. On media-enabled deployments, <code>images.generate()</code> returns an image and <code>audio.speech.create()</code> returns MP3 audio. The current hosted deployment is text-only.</p>
+<h2 id="openai-python">OpenAI SDK · Python</h2>
+<p>Install with <code>python -m pip install openai==3.59.0</code>. This example prints text from Chat Completions as it arrives.</p>
+<pre><code>import os
+from openai import OpenAI
+
+client = OpenAI(base_url=os.environ["CONNECTOR_BASE_URL"],
+                api_key=os.environ["CONNECTOR_API_KEY"])
+events = client.chat.completions.create(
+    model=os.environ["CONNECTOR_MODEL"],
+    messages=[{"role": "user", "content": "Hello!"}],
+    stream=True,
+)
+for event in events:
+    for choice in event.choices:
+        print(choice.delta.content or "", end="", flush=True)</code></pre>
+<h2>Vercel AI SDK</h2>
+<p>Connect with <code>createOpenAI({ baseURL, apiKey })</code>, then select <code>.chat(modelId)</code> or <code>.responses(modelId)</code>. The <a href="/en/docs/ai-sdk">Vercel AI SDK guide</a> includes examples for streaming, function tools and multi-turn conversations.</p>
+<h2 id="langchain">LangChain · Python</h2>
+<p>If you already use LangChain messages or tools, point <code>ChatOpenAI</code> at the gateway. Install the tested version with <code>python -m pip install langchain-openai==1.8.5</code>.</p>
+<pre><code>import os
+from langchain_openai import ChatOpenAI
+
+chat = ChatOpenAI(
+    model=os.environ["CONNECTOR_MODEL"],
+    base_url=os.environ["CONNECTOR_BASE_URL"],
+    api_key=os.environ["CONNECTOR_API_KEY"],
+    use_responses_api=False,
+)
+for part in chat.stream("Hello!"):
+    print(part.text, end="", flush=True)</code></pre>
+<p>Set <code>use_responses_api=True</code> to use Responses. OpenAI Python, Vercel AI SDK and LangChain were tested on both text endpoints with simulated Anthropic and Gemini providers: streaming, function calls, returning tool results, follow-up responses and usage settlement.</p>
+<h2 id="tools">Coding tools · Pi and OpenCode</h2>
+<p><strong>Pi:</strong> Add the gateway as a provider in <a href="https://docs.pi.dev/latest/models#configure-a-compatible-endpoint">models.json</a>. Set <code>baseUrl</code> to the gateway address, <code>api</code> to <code>openai-completions</code>, and <code>apiKey</code> to <code>"$CONNECTOR_API_KEY"</code>. Use the ID and token limits of your project model.</p>
+<p><strong>OpenCode V2:</strong> Add a <a href="https://opencode.ai/docs/providers#custom">custom provider</a> and set the project key in the server environment. Replace <code>modelID</code> with your project model ID, then select <code>connector/chat</code> in <code>/models</code>.</p>
+<pre><code>{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "connector": {
+      "env": ["CONNECTOR_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "https://connector.bvlt.run/api/v1" },
+      "models": { "chat": { "modelID": "chat/primary", "capabilities": { "tools": true } } }
+    }
+  }
+}</code></pre>
+<p>Pi 1.6.0 and OpenCode 1.19.1 and 2.4.1 were tested with Chat Completions streaming, a read tool and a follow-up response. CLI verification did not cover Responses or provider-native transports.</p>
+</main></div><footer class="footer"><div class="wrap"><span>openconnector.</span><span>Documentation / SDK integrations</span></div></footer></body></html>

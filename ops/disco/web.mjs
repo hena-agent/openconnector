@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, request } from "node:http";
 import { pipeline } from "node:stream";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { servePublic } from "./public.mjs";
 
 const apiPort = 3001;
 const adminPort = 3040;
@@ -39,6 +40,7 @@ async function allowed(req) {
 }
 
 const server = createServer(async (req, res) => {
+  if (await servePublic(req, res)) return;
   const path = req.url ?? "/";
   const admin = /^\/admin(?=\/|\?|$)/.test(path);
   if (admin && !await allowed(req)) {

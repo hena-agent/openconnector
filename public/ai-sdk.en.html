@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vercel AI SDK — OpenConnector</title><link rel="stylesheet" href="/site.css"></head><body>
+<header class="header"><nav class="wrap nav" aria-label="Main navigation"><a class="brand" href="/en"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M5.3 18.7 18.7 5.3"/></svg></span><span>openconnector<span class="brand-dot">.</span></span></a><div class="navlinks"><a href="/en/docs">Docs</a><a href="/en/docs/sdks">SDK integrations</a><a class="language" href="/docs/ai-sdk" lang="ko" hreflang="ko"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span>한국어</span></a><a class="nav-console" href="/console"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9 3.5v17M9 9h11.5"/></svg><span>Console</span></a></div></nav></header>
+<div class="wrap docs-layout"><aside class="sidebar" aria-label="Documentation navigation"><strong>DOCUMENTATION</strong><a href="/en/docs">Quick start</a><a href="/en/docs/sdks">SDK integrations</a><a href="/en/docs/ai-sdk" aria-current="page">Vercel AI SDK</a><a href="/en/docs/api">API guide</a></aside><main class="doc"><div class="eyebrow">02 / INTEGRATE</div><h1>Vercel AI SDK</h1><p class="lead">Configure the AI SDK with your OpenConnector address and project key. Your app does not need provider keys.</p>
+<h2>Install and prepare</h2><pre><code>pnpm add ai @ai-sdk/openai
+export CONNECTOR_API_KEY="your_project_key"</code></pre><p>Prepare a project key and model with the <a href="/en/docs">quick start</a>. Replace <code>chat/primary</code> with an ID or alias registered in your project. Run code using your key on the server only.</p>
+<h2>Stream text</h2><pre><code>import { createOpenAI } from "@ai-sdk/openai";
+import { streamText } from "ai";
+
+const connector = createOpenAI({
+  baseURL: "https://connector.bvlt.run/api/v1",
+  apiKey: process.env.CONNECTOR_API_KEY,
+});
+const result = streamText({
+  model: connector.chat("chat/primary"),
+  prompt: "Summarize today's tasks in one line.",
+  maxOutputTokens: 128,
+});
+for await (const text of result.textStream) {
+  process.stdout.write(text);
+}</code></pre><p>For local development, set <code>baseURL</code> to <code>http://127.0.0.1:3000/v1</code>. Requests may incur provider charges.</p>
+<h2>Chat Completions and Responses</h2><p><code>connector.chat(modelId)</code> uses Chat Completions; <code>connector.responses(modelId)</code> uses Responses. Both support text, streaming and function tools. Supported options depend on the model and provider. Unsupported options return an error rather than being ignored.</p>
+<h2>Use a function tool</h2><pre><code>import { isStepCount, jsonSchema, streamText, tool } from "ai";
+
+const result = streamText({
+  model: connector.chat("chat/primary"),
+  prompt: "Check the service status.",
+  stopWhen: isStepCount(2),
+  tools: {
+    get_status: tool({
+      inputSchema: jsonSchema&lt;Record&lt;string, never&gt;&gt;({
+        type: "object", properties: {}, additionalProperties: false,
+      }),
+      execute: async () =&gt; "ready",
+    }),
+  },
+});
+for await (const text of result.textStream) {
+  process.stdout.write(text);
+}</code></pre>
+<h2>Responses multi-turn</h2><pre><code>import { generateText } from "ai";
+const model = connector.responses("chat/primary");
+const prompt = "Summarize today's work.";
+const first = await generateText({ model, prompt });
+const next = await generateText({
+  model,
+  messages: [
+    { role: "user", content: prompt },
+    ...first.response.messages,
+    { role: "user", content: "Add more detail." },
+  ],
+});
+console.log(next.text);</code></pre><p>Responses stores the data needed to continue conversations encrypted by project by default. To avoid storage, set <code>providerOptions: { openai: { store: false } }</code> and pass the conversation history. See the <a href="/en/docs/api">API guide</a> for limitations.</p><div class="note"><p><strong>Verification:</strong> With <code>ai</code> 7.0.181 and <code>@ai-sdk/openai</code> 4.0.113, streaming, function tools and usage settlement were tested with mock Anthropic and Gemini providers on both text endpoints. Images, speech and live provider authentication were not included.</p></div></main></div><footer class="footer"><div class="wrap"><span>openconnector.</span><span>Documentation / AI SDK</span></div></footer></body></html>
