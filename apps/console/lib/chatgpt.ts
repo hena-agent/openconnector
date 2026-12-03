@@ -152,9 +152,11 @@ export async function pollChatgptDevice(id: string): Promise<DevicePoll> {
       ? await saveChatgptConnection(db(), key, attempt.scope.project, attempt.name, session, attempt.previous, true)
       : await saveWorkspaceChatgptConnection(db(), key, attempt.scope.workspace, attempt.name, session, attempt.previous, true);
     deviceAttempts.delete(id);
-    const base = "project" in attempt.scope
+    const target = "project" in attempt.scope
       ? url(attempt.locale, "providers", attempt.scope.project)
       : workspaceConnectionsUrl(attempt.locale, attempt.scope.workspace);
+    // The client redirects with window.location, which does not add Next's basePath.
+    const base = `${(process.env.CONNECTOR_CONSOLE_BASE_PATH ?? "").replace(/\/+$/, "")}${target}`;
     return { status: "connected", href: `${base}` +
       `?type=chat&provider=openai&auth=chatgpt&notice=chatgpt-connected&connection=${connection}` };
   } catch (error) {
