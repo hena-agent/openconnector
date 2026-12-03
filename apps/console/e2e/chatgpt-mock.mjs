@@ -62,7 +62,7 @@ globalThis.fetch = async function (input, init) {
         id_token: `${content}.${sign("sha256", Buffer.from(content), privateKey).toString("base64url")}`,
         expires_in: 3600, scope: "openid resource.invoke offline_access chatgpt.tokens.use.direct" });
     }
-    if (url.href === "https://chatgpt.com/backend-api/codex/models?client_version=0.160.0" && new Headers(init?.headers).get("authorization") === "Bearer browser-secret-device") {
+    if (url.href === "https://chatgpt.com/backend-api/codex/models?client_version=0.200.0" && new Headers(init?.headers).get("authorization") === "Bearer browser-secret-device") {
       return Response.json({ models: [{ slug: "gpt-fixture-device", visibility: "list" }] });
     }
     if (url.href === "https://api.openai.com/v1/models" && new Headers(init?.headers).get("authorization") === "Bearer browser-secret-secondary") {

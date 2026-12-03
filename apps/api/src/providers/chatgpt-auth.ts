@@ -18,6 +18,12 @@ const deviceRedirect = `${issuer}/deviceauth/callback`;
 const deviceVerification = `${issuer}/codex/device`;
 const verifierPattern = /^[A-Za-z0-9\-._~]{43,128}$/;
 const userAgent = "openconnector/admin";
+// Older Codex clients hide newer models. Keep this configurable for future catalogs.
+const defaultModelClientVersion = "0.200.0";
+const modelClientVersion = () => {
+  const value = process.env.CONNECTOR_CHATGPT_CLIENT_VERSION?.trim();
+  return value && /^[0-9][0-9.]{0,19}$/.test(value) ? value : defaultModelClientVersion;
+};
 const random = () => randomBytes(32).toString("base64url");
 
 export type Registration = { clientId: string; subject: string; hostId: string };
@@ -176,7 +182,7 @@ export async function chatgptModels(token: string, request: typeof fetch = fetch
 }
 
 export async function chatgptDeviceModels(token: string, accountId?: string, request: typeof fetch = fetch) {
-  const res = await request(`${chatgptCodexResource}/models?client_version=0.160.0`, {
+  const res = await request(`${chatgptCodexResource}/models?client_version=${encodeURIComponent(modelClientVersion())}`, {
     redirect: "error",
     headers: { authorization: `Bearer ${token}`, "user-agent": userAgent, ...(accountId ? { "chatgpt-account-id": accountId } : {}) },
     signal: deadline(),
