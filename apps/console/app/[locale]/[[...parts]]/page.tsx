@@ -49,7 +49,7 @@ export default async function Page({ params, searchParams }: {
     if (!workspaces.length) redirect(workspaceConnectionsUrl(locale));
     const workspace = workspaces.find((id) => id === query.workspace);
     return <Shell locale={locale} active="projects" projects={projects} workspace={workspace}>
-      {flash}<Projects locale={locale} projects={projects} workspaces={workspaces} workspace={workspace} provider={one(query.provider)} />
+      {flash}<Projects locale={locale} projects={projects} workspaces={workspaces} workspace={workspace} provider={one(query.provider)} create={query.create === "1" || !!query.provider} />
     </Shell>;
   }
   if (group === "workspaces" && parts.length === 1) {

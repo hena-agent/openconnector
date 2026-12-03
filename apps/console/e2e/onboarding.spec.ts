@@ -25,6 +25,8 @@ test("create a project, copy its quick start, and review a gateway request and b
   await addPanel.getByLabel("OpenAI API key", { exact: true }).fill(providerKey);
   await addPanel.getByRole("button", { name: "Add connection" }).click();
   await expect(addPanel.getByText("Primary text team", { exact: true })).toBeVisible();
+  const addModel = page.getByRole("link", { name: "Add model", exact: true });
+  await addModel.click();
   await page.getByLabel("Provider model ID").fill("pre-project-model");
   await page.getByLabel("API alias (optional)").fill("workspace-text");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
@@ -55,6 +57,7 @@ test("create a project, copy its quick start, and review a gateway request and b
   const configuredModels = page.getByRole("region", { name: "Configured models" });
   async function addConnection(provider: string, name: string, key: string) {
     const keyInput = connectionPanel.getByLabel(`${provider} API key`, { exact: true });
+    if (!await keyInput.isVisible()) await connectionPanel.getByText("Add API key connection", { exact: true }).click();
     await connectionPanel.getByLabel("Connection name (optional)", { exact: true }).fill(name);
     await keyInput.fill(key);
     if (provider === "OpenCode Go") {
@@ -64,15 +67,17 @@ test("create a project, copy its quick start, and review a gateway request and b
     await expect(connectionPanel.getByText(name, { exact: true })).toBeVisible();
     await expect(keyInput).toHaveValue("");
   }
-  await expect(page.getByRole("button", { name: "Save model" })).toBeVisible();
+  await expect(addModel).toBeVisible();
   const primary = connectionPanel.getByRole("listitem").filter({ hasText: "Primary text team" });
   await expect(primary).toContainText("Key verified on save");
+  await primary.getByText("Manage connection", { exact: true }).click();
   await primary.getByText("Rotate API key", { exact: true }).click();
   await primary.getByLabel("New API key").fill("fixture-rejected-key");
   await primary.getByRole("button", { name: "Save replacement key" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "The provider rejected this API key" })).toBeVisible();
   await expect(primary).toContainText("Key verified on save");
   await addConnection("OpenAI", "Alternate text team", "fixture-other-company-key");
+  await addModel.click();
   await page.getByRole("combobox", { name: "Provider connection" }).click();
   await page.getByRole("option", { name: /^Primary text team/ }).click();
   await page.getByLabel("Provider model ID").fill(model);
@@ -93,8 +98,10 @@ test("create a project, copy its quick start, and review a gateway request and b
   await addConnection("OpenRouter", "Router team", routerKey);
   const routerConnection = connectionPanel.getByRole("listitem").filter({ hasText: "Router team" });
   await expect(routerConnection).toContainText("Authentication unverified");
+  await routerConnection.getByText("Manage connection", { exact: true }).click();
   await routerConnection.getByText("Rotate API key", { exact: true }).click();
   await expect(routerConnection.getByLabel("New API key", { exact: true })).toBeVisible();
+  await addModel.click();
   await page.getByLabel("Provider model ID").fill("fixture/router-text");
   await page.getByLabel("OpenRouter provider endpoint slug").fill("fixture/region");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
@@ -106,9 +113,11 @@ test("create a project, copy its quick start, and review a gateway request and b
   const router = configuredModels.getByRole("listitem").filter({ hasText: "fixture/router-text" });
   await expect(router).toContainText("Router team");
   expect(await page.content()).not.toContain(routerKey);
-  await router.getByRole("button", { name: "Set as default" }).click();
+  await router.getByRole("button", { name: /^Manage model:/ }).click();
+  await page.getByRole("menuitem", { name: "Set as default" }).click();
   await expect(types.getByRole("link", { name: /^Text/ })).toContainText("openrouter/fixture/router-text");
-  await configuredModels.getByRole("listitem").filter({ hasText: model }).getByRole("button", { name: "Set as default" }).click();
+  await configuredModels.getByRole("listitem").filter({ hasText: model }).getByRole("button", { name: /^Manage model:/ }).click();
+  await page.getByRole("menuitem", { name: "Set as default" }).click();
   await expect(types.getByRole("link", { name: /^Text/ })).toContainText(`openai/${model}`);
 
   await chooseProvider("Anthropic");
@@ -133,6 +142,7 @@ test("create a project, copy its quick start, and review a gateway request and b
   await chooseProvider("Groq");
   await expect(page.getByText(/Supported models: llama-3.1-8b-instant/)).toBeVisible();
   await addConnection("Groq", "Groq team", "fixture-groq-key");
+  await addModel.click();
   await page.getByLabel("Provider model ID").fill("llama-3.3-70b-versatile");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
   await page.getByLabel("Context token limit").fill("1024");
@@ -156,6 +166,7 @@ test("create a project, copy its quick start, and review a gateway request and b
   await chooseProvider("Seedream");
   await expect(connectionPanel.getByText("Primary text team", { exact: true })).toHaveCount(0);
   await addConnection("Seedream", "Image team", "fixture-image-company-key");
+  await addModel.click();
   await page.getByLabel("Provider model ID").fill("fixture-browser-image");
   await page.getByLabel("API alias").fill("image/browser");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
@@ -166,6 +177,7 @@ test("create a project, copy its quick start, and review a gateway request and b
   await types.getByRole("link", { name: /^Speech/ }).click();
   await chooseProvider("ElevenLabs");
   await addConnection("ElevenLabs", "Voice team", "fixture-voice-company-key");
+  await addModel.click();
   await page.getByLabel("Provider model ID").fill("fixture-browser-voice");
   await page.getByLabel("API alias").fill("voice/browser");
   await page.getByLabel("Pricing date or version").fill("fixture-v1");
@@ -209,6 +221,8 @@ test("create a project, copy its quick start, and review a gateway request and b
   await expect(quickStart.locator("pre", { hasText: "/audio/speech" })).toContainText('"voice":"browser-narrator"');
   await page.setViewportSize({ width: 320, height: 740 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.getByLabel("API 키 · 메뉴").click();
+  await expect(page.getByRole("navigation", { name: "사이드 메뉴" }).getByRole("link", { name: "프로젝트", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
 
   const sdk = new OpenAI({ apiKey, baseURL: connector.gatewayURL, maxRetries: 0, timeout: 5000 });
@@ -228,6 +242,7 @@ test("create a project, copy its quick start, and review a gateway request and b
   await expect(page.getByText("$9.999972", { exact: false })).toBeVisible();
 
   await page.getByRole("navigation", { name: "사이드 메뉴" }).getByRole("link", { name: "프로젝트", exact: true }).click();
+  await page.getByRole("link", { name: "프로젝트 추가", exact: true }).click();
   await page.getByLabel("프로젝트 이름").fill("Second project");
   await page.getByRole("button", { name: "프로젝트 만들기" }).click();
   await expect(page.getByRole("heading", { name: "공급자 및 모델" })).toBeVisible();
