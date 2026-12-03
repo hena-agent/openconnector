@@ -1,30 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { useFormStatus } from "react-dom";
+import { startTransition } from "react";
+import { Trash2 } from "lucide-react";
+import { RowMenuItem } from "./row-menu";
 import { changeWorkspaceModel, update } from "../lib/actions";
 import { words, type Locale } from "../lib/locale";
 import { useDialogs } from "./dialogs";
-
-function DeleteButton({ locale, model, onClick }: { locale: Locale; model: string; onClick: () => void }) {
-  const { pending } = useFormStatus();
-  const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
-  const t = words(locale);
-  return <button type="button" className="danger" onClick={(event) => {
-    event.currentTarget.focus({ preventScroll: true });
-    onClick();
-  }} disabled={!ready || pending}
-    aria-label={`${t("모델 삭제", "Delete model")}: ${model}`}>
-    {pending ? t("삭제 중…", "Deleting…") : t("삭제", "Delete")}
-  </button>;
-}
 
 export function DeleteModel({ locale, scope, id, provider, model, isDefault }: {
   locale: Locale; scope: { project: string } | { workspace: string }; id: string; provider: string; model: string; isDefault: boolean;
 }) {
   const t = words(locale);
-  const form = useRef<HTMLFormElement>(null);
   const { confirm } = useDialogs();
   const workspaceModel = "workspace" in scope;
   async function confirmDeletion() {
@@ -45,14 +31,16 @@ export function DeleteModel({ locale, scope, id, provider, model, isDefault }: {
       actionLabel: t("모델 삭제", "Delete model"),
       destructive: true,
     });
-    if (accepted) form.current?.requestSubmit();
+    if (accepted) {
+      const data = new FormData();
+      data.set("model_id", id);
+      data.set("provider", provider);
+      data.set("is_default", isDefault ? "yes" : "no");
+      startTransition(() => action(data));
+    }
   }
   const action = "project" in scope ? update.bind(null, locale, scope.project, "delete-model")
     : changeWorkspaceModel.bind(null, locale, scope.workspace, "delete");
-  return <form ref={form} action={action}>
-    <input type="hidden" name="model_id" value={id} />
-    <input type="hidden" name="provider" value={provider} />
-    <input type="hidden" name="is_default" value={isDefault ? "yes" : "no"} />
-    <DeleteButton locale={locale} model={model} onClick={confirmDeletion} />
-  </form>;
+  return <RowMenuItem data-variant="destructive" aria-label={`${t("모델 삭제", "Delete model")}: ${model}`}
+    afterClose={confirmDeletion}><Trash2 />{t("삭제", "Delete")}</RowMenuItem>;
 }

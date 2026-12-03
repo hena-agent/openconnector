@@ -1,7 +1,12 @@
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 import { database, test } from "./fixture";
 
 test.skip(!database, "Set TEST_DATABASE_URL to a PostgreSQL test database");
+
+async function openManagement(account: Locator) {
+  const details = account.locator("details.connection-management");
+  if (await details.getAttribute("open") === null) await details.getByText("Manage connection", { exact: true }).click();
+}
 
 test("connects ChatGPT, saves a model, and manages the same connection from OpenAI", async ({ page, connector }) => {
   await page.goto(`${connector.consoleURL}/en/login`);
@@ -41,6 +46,8 @@ test("connects ChatGPT, saves a model, and manages the same connection from Open
   const connectionId = new URL(page.url()).searchParams.get("connection");
   expect(connectionId).toBeTruthy();
   expect((await page.request.get(callback!.href)).status()).toBe(400);
+  await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Add model", exact: true }).click();
   await page.getByRole("combobox", { name: "ChatGPT model" }).click();
   await expect(page.getByRole("option")).toHaveText(["gpt-fixture-one", "gpt-fixture-two"]);
   await page.getByRole("option", { name: "gpt-fixture-two" }).click();
@@ -51,16 +58,27 @@ test("connects ChatGPT, saves a model, and manages the same connection from Open
   await expect(model).toContainText("API model ID: openai/gpt-fixture-two");
   await expect(model.getByRole("button", { name: "Set as default" })).toHaveCount(0);
   const connections = page.getByRole("region", { name: "Provider connections" });
+  const account = connections.getByRole("listitem").filter({ hasText: "ChatGPT team account" });
+  await expect(account.getByRole("button", { name: "Disconnect", exact: true })).not.toBeVisible();
+  await openManagement(account);
   await connections.getByRole("button", { name: "Disconnect", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "ChatGPT disconnected." })).toBeVisible();
   await expect(connections.getByText("Disconnected", { exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveCount(0);
   reconnect = true;
+  await openManagement(account);
   await connections.getByRole("button", { name: "Sign in again" }).click();
   await expect(page.getByRole("status").getByText(/ChatGPT connected/)).toBeVisible();
   expect(new URL(page.url()).searchParams.get("connection")).toBe(connectionId);
   await expect(model).toContainText("gpt-fixture-two");
-  const deleteModel = model.getByRole("button", { name: "Delete model: openai/gpt-fixture-two" });
+  const manageModel = model.getByRole("button", { name: "Manage model: gpt-fixture-two" });
+  await manageModel.click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await expect(page.getByRole("heading", { name: "Edit model" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-fixture-two");
+  await page.getByRole("link", { name: "Close", exact: true }).click();
+  await manageModel.click();
+  const deleteModel = page.getByRole("menuitem", { name: "Delete model: openai/gpt-fixture-two" });
   const confirmation = page.getByRole("alertdialog", { name: "Delete this model?" });
   const cancel = confirmation.getByRole("button", { name: "Cancel" });
   await deleteModel.click();
@@ -69,31 +87,36 @@ test("connects ChatGPT, saves a model, and manages the same connection from Open
   await expect(page.getByText("Configured models", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(confirmation).not.toBeVisible();
-  await expect(deleteModel).toBeFocused();
+  await expect(manageModel).toBeFocused();
+  await manageModel.press("Enter");
   await deleteModel.click();
   await cancel.click();
   await expect(model).toBeVisible();
-  await expect(deleteModel).toBeFocused();
+  await expect(manageModel).toBeFocused();
+  await manageModel.click();
   await deleteModel.click();
   await confirmation.getByRole("button", { name: "Delete model" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Model removed." })).toBeVisible();
   await expect(model).toHaveCount(0);
   await expect(connections.getByText("Connected", { exact: true })).toBeVisible();
-  const account = connections.getByRole("listitem").filter({ hasText: "ChatGPT team account" });
+  await openManagement(account);
   await account.getByText("Rename", { exact: true }).click();
   await account.getByLabel("Connection name", { exact: true }).fill("ChatGPT production account");
   await account.getByRole("button", { name: "Save name" }).click();
   await expect(connections.getByText("ChatGPT production account", { exact: true })).toBeVisible();
   reconnect = false;
   accountClient = "oaiapp_browser_secondary";
+  await connections.getByText("Add account", { exact: true }).click();
   await page.getByRole("checkbox", { name: "Use this ChatGPT plan’s limits for this project." }).check();
   await page.getByRole("button", { name: "Continue with ChatGPT" }).click();
   await expect(connections.getByText(/^ChatGPT · [a-f0-9]{8}$/)).toBeVisible();
   expect(new URL(page.url()).searchParams.get("connection")).not.toBe(connectionId);
   await expect(connections.getByText("ChatGPT production account", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Add model", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-fixture-secondary-account");
   expect(await page.content()).not.toContain("browser-secret");
   const production = connections.getByRole("listitem").filter({ hasText: "ChatGPT production account" });
+  await openManagement(production);
   await production.getByText("Sign in with a device code", { exact: true }).click();
   await production.getByRole("button", { name: "Get a device code" }).click();
   await expect(production.getByText("ABCD-EFGH", { exact: true })).toBeVisible();
@@ -101,6 +124,7 @@ test("connects ChatGPT, saves a model, and manages the same connection from Open
   await expect(page).toHaveURL(new RegExp(`connection=${connectionId}`));
   expect(new URL(page.url()).searchParams.get("connection")).toBe(connectionId);
   await expect(page.getByRole("status").filter({ hasText: "ChatGPT connected." })).toBeVisible();
+  await page.getByRole("link", { name: "Add model", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-fixture-device");
   await page.getByRole("navigation", { name: "OpenAI authentication" }).getByRole("link", { name: "OpenAI API key" }).click();
   await expect(page.getByLabel("OpenAI API key", { exact: true })).toBeVisible();
@@ -134,6 +158,7 @@ test.describe("hosted console", () => {
     await page.getByRole("button", { name: "Get a device code" }).click();
     await expect(page.getByText("ABCD-EFGH", { exact: true })).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "ChatGPT connected." })).toBeVisible();
+    await page.getByRole("link", { name: "Add model", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-fixture-device");
     await page.getByRole("button", { name: "Save model" }).click();
     await expect(page.getByRole("listitem").filter({ hasText: "openai/gpt-fixture-device" })).toBeVisible();

@@ -5,21 +5,14 @@ import * as Select from "@radix-ui/react-select";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useId } from "react";
+import { Check, ChevronDown, Folder, Globe, List, PanelsTopLeft, Plus } from "lucide-react";
 import { words, type Locale } from "../lib/locale";
 
-const paths = {
-  folder: "M2.5 5h4l1.5 1.5h5.5v6.75h-11z",
-  workspace: "M3 3h10v10H3zM3 7h10M7 7v6",
-  chevron: "m4 6 4 4 4-4",
-  check: "m3.5 8 3 3 6-6",
-  plus: "M8 3.5v9M3.5 8h9",
-  list: "M5 4h8M5 8h8m-8 4h8M2.5 4h.25M2.5 8h.25m-.25 4h.25",
-  globe: "M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0ZM2 8h12M8 2a10 10 0 0 1 0 12A10 10 0 0 1 8 2Z",
-};
+const glyphs = { folder: Folder, workspace: PanelsTopLeft, chevron: ChevronDown, check: Check, plus: Plus, list: List, globe: Globe };
 
-function Glyph({ name }: { name: keyof typeof paths }) {
-  return <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-    strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
+function Glyph({ name }: { name: keyof typeof glyphs }) {
+  const Icon = glyphs[name];
+  return <Icon aria-hidden="true" strokeWidth={1.75} />;
 }
 
 const languageNames = { ko: "한국어", en: "English" } satisfies Record<Locale, string>;
@@ -132,7 +125,7 @@ export function FilterPicker({ label, name, value, options, placeholder }: {
 }
 
 function PickerSelect({ label, name, value, badge, children, placeholder }: {
-  label: string; name: string; value?: string; badge?: keyof typeof paths; children: React.ReactNode; placeholder?: string;
+  label: string; name: string; value?: string; badge?: keyof typeof glyphs; children: React.ReactNode; placeholder?: string;
 }) {
   const id = useId();
   return <div className="workspace-picker">
@@ -154,7 +147,7 @@ function PickerSelect({ label, name, value, badge, children, placeholder }: {
   </div>;
 }
 
-function PickerOption({ value, label, icon }: { value: string; label: string; icon?: keyof typeof paths }) {
+function PickerOption({ value, label, icon }: { value: string; label: string; icon?: keyof typeof glyphs }) {
   return <Select.Item value={value} className="picker-item">
     {icon && <Glyph name={icon} />}
     <Select.ItemText>{label}</Select.ItemText>

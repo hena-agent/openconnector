@@ -1,5 +1,6 @@
 "use client";
 import { useActionState, useState } from "react";
+import { Plus } from "lucide-react";
 import { issueKey } from "../lib/actions";
 import { words, type Locale } from "../lib/locale";
 
@@ -9,7 +10,8 @@ export default function IssueKey({ locale, project }: { locale: Locale; project:
   const [copied, setCopied] = useState<string>();
   const [hidden, setHidden] = useState<string>();
   return <div className="key-action">
-    <form action={issue}><button className="primary" disabled={pending}>{pending ? t("발급 중…", "Issuing…") : t("API 키 발급", "Issue API key")}</button></form>
+    <div className="section-heading"><h2>{t("최근 발급한 키", "Recently issued keys")}</h2>
+      <form action={issue}><button className="primary button-link" disabled={pending}><Plus size={16} />{pending ? t("발급 중…", "Issuing…") : t("API 키 발급", "Issue API key")}</button></form></div>
     {state.error && <p className="alert" role="alert">{t("키를 발급하지 못했습니다.", "The key could not be issued.")}</p>}
     {state.key && state.key !== hidden && <section className="panel once" aria-label={t("새 API 키", "New API key")}>
       <p role="status">{t("키 원문은 이 화면에서만 확인할 수 있습니다.", "This is the only time the full key is shown.")}</p>
