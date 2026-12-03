@@ -19,11 +19,14 @@ test("public pages and console entry do not intercept API or admin routes", asyn
   const head = await fetch(origin + "/docs", { method: "HEAD" });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
-  const redirect = await fetch(origin + "/console?from=docs", { redirect: "manual" });
-  assert.equal(redirect.status, 302);
-  assert.equal(redirect.headers.get("location"), "/admin?from=docs");
-  for (const path of ["/admin", "/admin/en", "/api/v1/models", "/v1/models", "/api/openapi.json", "/console/anything"]) {
+  for (const suffix of ["?from=docs", "/en/login?from=bookmark"]) {
+    const redirect = await fetch(`${origin}/admin${suffix}`, { redirect: "manual" });
+    assert.equal(redirect.status, 302);
+    assert.equal(redirect.headers.get("location"), `/console${suffix}`);
+  }
+  for (const path of ["/console", "/console/en", "/api/v1/models", "/v1/models", "/api/openapi.json", "/administrator"]) {
     assert.equal((await fetch(origin + path, { redirect: "manual" })).status, 418, path);
   }
   assert.equal((await fetch(origin + "/docs", { method: "POST" })).status, 418);
+  assert.equal((await fetch(origin + "/admin/en", { method: "POST" })).status, 418);
 });

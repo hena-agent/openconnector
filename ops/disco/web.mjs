@@ -42,16 +42,16 @@ async function allowed(req) {
 const server = createServer(async (req, res) => {
   if (await servePublic(req, res)) return;
   const path = req.url ?? "/";
-  const admin = /^\/admin(?=\/|\?|$)/.test(path);
+  const admin = /^\/console(?=\/|\?|$)/.test(path);
   if (admin && !await allowed(req)) {
     res.writeHead(adminEnabled ? 403 : 404, { "cache-control": "no-store" }).end();
     return;
   }
-  const adminRoot = admin && /^\/admin\/?(?=\?|$)/.test(path);
+  const adminRoot = admin && /^\/console\/?(?=\?|$)/.test(path);
   if (adminRoot && (req.method === "GET" || req.method === "HEAD")) {
     const locale = /^en\b/i.test(req.headers["accept-language"] ?? "") ? "en" : "ko";
     const query = path.includes("?") ? path.slice(path.indexOf("?")) : "";
-    res.writeHead(307, { location: `/admin/${locale}${query}`, "cache-control": "no-store" }).end();
+    res.writeHead(307, { location: `/console/${locale}${query}`, "cache-control": "no-store" }).end();
     return;
   }
   const headers = { ...req.headers };
@@ -91,7 +91,7 @@ const children = [spawn(process.execPath, ["apps/api/dist/src/server.js"], { env
 if (adminEnabled) {
   const adminEnv = {
     PATH: process.env.PATH, NODE_ENV: "production",
-    CONNECTOR_CONSOLE_BASE_PATH: "/admin",
+    CONNECTOR_CONSOLE_BASE_PATH: "/console",
     ADMIN_ORIGIN: adminOrigin, ADMIN_PORT: String(adminPort), ADMIN_BIND: "127.0.0.1",
     ADMIN_DATABASE_URL: process.env.ADMIN_DATABASE_URL,
     ADMIN_GATEWAY_ORIGIN: process.env.ADMIN_GATEWAY_ORIGIN ?? `${adminOrigin}/api`,

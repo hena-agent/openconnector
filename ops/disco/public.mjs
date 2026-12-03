@@ -20,8 +20,8 @@ export async function servePublic(req, res) {
   if (req.method !== "GET" && req.method !== "HEAD") return false;
   const target = req.url ?? "/";
   const pathname = target.split("?", 1)[0];
-  if (pathname === "/console" || pathname === "/console/") {
-    res.writeHead(302, { location: `/admin${target.slice(pathname.length)}`, "cache-control": "no-store" }).end();
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+    res.writeHead(302, { location: `/console${target.slice("/admin".length)}`, "cache-control": "no-store" }).end();
     return true;
   }
   const page = pages.get(pathname.replace(/\/$/, "") || "/");
