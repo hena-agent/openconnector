@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SDK 연동 — OpenConnector</title><link rel="stylesheet" href="/site.css"></head><body>
+<header class="header"><nav class="wrap nav" aria-label="주 메뉴"><a class="brand" href="/"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M5.3 18.7 18.7 5.3"/></svg></span><span>openconnector<span class="brand-dot">.</span></span></a><div class="navlinks"><a href="/docs">Docs</a><a href="/docs/sdks">SDK 연동</a><a class="language" href="/en/docs/sdks" lang="en" hreflang="en"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span>English</span></a><a class="nav-console" href="/console"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9 3.5v17M9 9h11.5"/></svg><span>Console</span></a></div></nav></header>
+<div class="wrap docs-layout"><aside class="sidebar" aria-label="문서 메뉴"><strong>DOCUMENTATION</strong><a href="/docs">빠른 시작</a><a href="/docs/sdks" aria-current="page">SDK 연동</a><a href="/docs/ai-sdk">Vercel AI SDK</a><a href="/docs/api">API 안내</a></aside><main class="doc"><div class="eyebrow">02 / INTEGRATE</div>
+<h1>SDK 연동</h1>
+<p class="lead">Node.js나 Python 앱에서는 OpenAI SDK를 그대로 쓰세요. Vercel AI SDK나 LangChain으로 만든 앱, Pi와 OpenCode 같은 코딩 도구도 같은 프로젝트 키로 연결할 수 있습니다.</p>
+<p><a href="#openai-js">OpenAI JS/TS</a> · <a href="#openai-python">OpenAI Python</a> · <a href="/docs/ai-sdk">Vercel AI SDK</a> · <a href="#langchain">LangChain Python</a> · <a href="#tools">코딩 도구</a></p>
+<h2>공통 설정</h2>
+<p><a href="/docs">빠른 시작</a>에서 프로젝트 키를 발급받으세요. 앱 서버 환경에 아래 값을 설정하고, <code>CONNECTOR_MODEL</code>에는 <code>GET /models</code>가 반환한 텍스트 모델 ID를 넣으세요. 로컬 게이트웨이를 사용한다면 주소는 <code>http://127.0.0.1:3000/v1</code>입니다.</p>
+<pre><code>export CONNECTOR_BASE_URL="https://connector.bvlt.run/api/v1"
+export CONNECTOR_API_KEY="발급받은_프로젝트_키"
+export CONNECTOR_MODEL="프로젝트의_텍스트_모델_ID"</code></pre>
+<h2 id="openai-js">OpenAI SDK · JavaScript / TypeScript</h2>
+<p><code>pnpm add openai</code>로 설치한 뒤 Node.js ES 모듈에서 실행하세요. 아래 예제는 Responses로 텍스트를 요청합니다.</p>
+<pre><code>import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: process.env.CONNECTOR_BASE_URL,
+  apiKey: process.env.CONNECTOR_API_KEY,
+});
+const model = process.env.CONNECTOR_MODEL;
+if (!model) throw new Error("CONNECTOR_MODEL is required");
+const response = await client.responses.create({
+  model,
+  input: "반갑다고 한 줄로 인사해 줘.",
+});
+console.log(response.output_text);</code></pre>
+<p>JS/TS SDK는 Chat Completions와 Responses의 일반·스트리밍 응답을 검증했습니다. 미디어가 활성화된 배포에서는 <code>images.generate()</code>로 이미지, <code>audio.speech.create()</code>로 MP3도 받을 수 있습니다. 현재 운영 배포는 텍스트 전용입니다.</p>
+<h2 id="openai-python">OpenAI SDK · Python</h2>
+<p><code>python -m pip install openai==3.59.0</code>으로 설치하세요. Chat Completions가 보내는 텍스트를 도착하는 대로 출력합니다.</p>
+<pre><code>import os
+from openai import OpenAI
+
+client = OpenAI(base_url=os.environ["CONNECTOR_BASE_URL"],
+                api_key=os.environ["CONNECTOR_API_KEY"])
+events = client.chat.completions.create(
+    model=os.environ["CONNECTOR_MODEL"],
+    messages=[{"role": "user", "content": "안녕하세요!"}],
+    stream=True,
+)
+for event in events:
+    for choice in event.choices:
+        print(choice.delta.content or "", end="", flush=True)</code></pre>
+<h2>Vercel AI SDK</h2>
+<p><code>createOpenAI({ baseURL, apiKey })</code>로 게이트웨이를 연결한 뒤 <code>.chat(modelId)</code> 또는 <code>.responses(modelId)</code>를 선택하세요. <a href="/docs/ai-sdk">Vercel AI SDK 가이드</a>에서 스트리밍, 함수 도구, 멀티턴 예제를 확인할 수 있습니다.</p>
+<h2 id="langchain">LangChain · Python</h2>
+<p>이미 LangChain 메시지와 도구를 쓰고 있다면 <code>ChatOpenAI</code>의 연결 설정만 바꾸세요. 검증한 패키지는 <code>python -m pip install langchain-openai==1.8.5</code>로 설치합니다.</p>
+<pre><code>import os
+from langchain_openai import ChatOpenAI
+
+chat = ChatOpenAI(
+    model=os.environ["CONNECTOR_MODEL"],
+    base_url=os.environ["CONNECTOR_BASE_URL"],
+    api_key=os.environ["CONNECTOR_API_KEY"],
+    use_responses_api=False,
+)
+for part in chat.stream("안녕하세요!"):
+    print(part.text, end="", flush=True)</code></pre>
+<p><code>use_responses_api=True</code>로 바꾸면 Responses를 사용합니다. OpenAI Python, Vercel AI SDK, LangChain은 두 텍스트 경로에서 스트리밍 → 함수 도구 호출 → 결과 전달 → 후속 응답과 사용량 정산까지 Anthropic·Gemini 모의 공급자로 검증했습니다.</p>
+<h2 id="tools">코딩 도구 · Pi와 OpenCode</h2>
+<p><strong>Pi:</strong> <a href="https://docs.pi.dev/latest/models#configure-a-compatible-endpoint">models.json 설정</a>에서 게이트웨이를 공급자로 등록하세요. <code>baseUrl</code>은 게이트웨이 주소, <code>api</code>는 <code>openai-completions</code>, <code>apiKey</code>는 <code>"$CONNECTOR_API_KEY"</code>로 지정합니다. 모델 ID와 토큰 한도는 프로젝트 모델에 맞추세요.</p>
+<p><strong>OpenCode V2:</strong> <a href="https://opencode.ai/docs/providers#custom">커스텀 공급자</a>를 추가하고 서버 환경에 프로젝트 키를 설정하세요. 아래 <code>modelID</code>를 프로젝트 모델 ID로 바꾼 뒤 <code>/models</code>에서 <code>connector/chat</code>을 선택합니다.</p>
+<pre><code>{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "connector": {
+      "env": ["CONNECTOR_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "https://connector.bvlt.run/api/v1" },
+      "models": { "chat": { "modelID": "chat/primary", "capabilities": { "tools": true } } }
+    }
+  }
+}</code></pre>
+<p>Pi 1.6.0과 OpenCode 1.19.1·2.4.1에서 Chat Completions 스트리밍, 읽기 도구 호출과 후속 응답을 확인했습니다. CLI에서 Responses나 공급자 전용 전송 방식까지 검증한 것은 아닙니다.</p>
+</main></div><footer class="footer"><div class="wrap"><span>openconnector.</span><span>Documentation / SDK integrations</span></div></footer></body></html>

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="OpenConnector 프로젝트 키 발급부터 첫 호출까지."><title>빠른 시작 — OpenConnector</title><link rel="stylesheet" href="/site.css"></head><body>
+<header class="header"><nav class="wrap nav" aria-label="주 메뉴"><a class="brand" href="/"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M5.3 18.7 18.7 5.3"/></svg></span><span>openconnector<span class="brand-dot">.</span></span></a><div class="navlinks"><a href="/docs">Docs</a><a href="/docs/sdks">SDK 연동</a><a class="language" href="/en/docs" lang="en" hreflang="en"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span>English</span></a><a class="nav-console" href="/console"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9 3.5v17M9 9h11.5"/></svg><span>Console</span></a></div></nav></header>
+<div class="wrap docs-layout"><aside class="sidebar" aria-label="문서 메뉴"><strong>DOCUMENTATION</strong><a href="/docs" aria-current="page">빠른 시작</a><a href="/docs/sdks">SDK 연동</a><a href="/docs/ai-sdk">Vercel AI SDK</a><a href="/docs/api">API 안내</a></aside><main class="doc"><div class="eyebrow">01 / GET STARTED</div><h1>첫 호출까지,<br>차근차근.</h1><p class="lead">공급자 키를 앱마다 설정할 필요가 없습니다. 콘솔에서 프로젝트 키를 발급하고 원하는 클라이언트를 연결하세요.</p>
+<h2>1. 프로젝트 키 준비하기</h2><p><a href="/console">Console</a>에서 워크스페이스를 만들고 공급자 연결과 모델을 등록한 다음, 프로젝트를 생성하고 API 키를 발급합니다. 키는 안전한 서버 환경 변수에 보관하세요. 브라우저 코드나 저장소에 넣지 마세요.</p><pre><code>export CONNECTOR_API_KEY="발급받은_프로젝트_키"
+export CONNECTOR_BASE_URL="https://connector.bvlt.run/api/v1"</code></pre><p>로컬 API를 사용한다면 주소는 <code>http://127.0.0.1:3000/v1</code>입니다. 로컬 콘솔 주소는 <code>http://connector.localhost:3040</code>입니다.</p>
+<h2>2. 사용할 모델 확인하기</h2><p>프로젝트에 공개된 모델과 별칭을 조회합니다. 아래 예제의 <code>chat/primary</code>는 예시이므로 실제로 반환된 ID로 바꾸세요.</p><pre><code>curl -sS "$CONNECTOR_BASE_URL/models" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY"</code></pre>
+<h2>3. 텍스트 스트리밍</h2><pre><code>curl -NsS "$CONNECTOR_BASE_URL/chat/completions" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"chat/primary","messages":[{"role":"user","content":"안녕하세요!"}],"stream":true,"max_completion_tokens":64}'</code></pre><p>이 요청은 연결된 공급자 계정에 과금될 수 있습니다. HTTP 요청에서는 모델을 생략해 프로젝트 기본값을 사용할 수 있습니다. SDK가 모델을 요구하면 조회한 ID를 지정하세요.</p><p>앱에서는 OpenAI JS/TS·Python, Vercel AI SDK, LangChain 중 사용하던 클라이언트를 선택하세요. Pi와 OpenCode 연결 방법도 안내합니다.</p><a class="button" href="/docs/sdks">SDK별 예제 보기 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg></a>
+<h2>4. 이미지와 음성</h2><div class="note"><p><strong>운영 배포 참고:</strong> 현재 connector.bvlt.run은 텍스트 전용입니다. 이미지와 음성은 스토리지와 워커, 해당 공급자 연결이 활성화된 배포에서만 사용할 수 있습니다.</p></div><p>활성화된 환경에서는 표준 <code>/images/generations</code>와 <code>/audio/speech</code>가 각각 이미지 결과와 MP3 바이트를 반환합니다. 오래 걸리는 생성은 작업 API를 이용하세요.</p><pre><code>curl -sS "$CONNECTOR_BASE_URL/jobs/images" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY" \
+  -H "Idempotency-Key: $(openssl rand -hex 16)" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"A ceramic lamp on a table"}'
+
+curl -sS "$CONNECTOR_BASE_URL/jobs/speech" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY" \
+  -H "Idempotency-Key: $(openssl rand -hex 16)" \
+  -H "Content-Type: application/json" \
+  -d '{"input":"안녕하세요.","voice":"narrator-ko"}'
+
+curl -sS "$CONNECTOR_BASE_URL/jobs/$JOB_ID" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY"</code></pre><p>작업 등록 응답의 <code>id</code>를 <code>JOB_ID</code>로 사용하세요. 전송 결과가 불명확해 재시도할 때는 같은 멱등 키와 본문을 사용해야 중복 생성을 방지합니다. 완료된 결과 URL은 만료되며 작업을 다시 조회해 갱신할 수 있습니다.</p>
+<h2>5. 사용량과 예산 확인</h2><p><a href="/console">Console</a>의 사용량 및 예산에서 프로젝트 요청과 월 예산을 확인하거나, 프로젝트 키로 최근 사용량을 조회하세요.</p><pre><code>curl -sS "$CONNECTOR_BASE_URL/usage" \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY"</code></pre><p>월 예산은 UTC 기준이며, 공급자 호출 전에 예상 상한을 예약합니다. 자세한 경로는 <a href="/docs/api">API 안내</a>를 확인하세요.</p></main></div><footer class="footer"><div class="wrap"><span>openconnector.</span><span>Documentation / Getting started</span></div></footer></body></html>

@@ -14,6 +14,7 @@
     "dev:console": "turbo run console:dev",
     "build": "turbo run build",
     "test": "turbo run test",
+    "test:public": "node --test ops/disco/public.test.mjs",
     "test:browser": "turbo run test:browser --filter @connector/console",
     "verify:live": "pnpm --filter @connector/api verify:live",
     "providers:parity": "pnpm --filter @connector/api providers:parity",
