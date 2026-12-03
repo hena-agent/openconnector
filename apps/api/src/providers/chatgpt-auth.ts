@@ -51,12 +51,16 @@ async function tokens(form: Record<string, string>, request: typeof fetch, signa
     method: "POST", redirect: "error", signal: deadline(signal), headers: { "user-agent": userAgent },
     body,
   });
-  if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new ConnectionUnavailable(); }
+  if (!res.ok) {
+    const status = res.status;
+    await res.body?.cancel().catch(() => {});
+    throw new ConnectionUnavailable(`token exchange failed (${status})`);
+  }
   const result = await res.json();
   if (!opaque(result?.access_token) || !opaque(result?.refresh_token) || result.token_type?.toLowerCase() !== "bearer" ||
       !Number.isSafeInteger(result.expires_in) || result.expires_in <= 0 || result.expires_in > (strict ? 3600 : 2_592_000) ||
       strict && !required.every((scope) => typeof result.scope === "string" && result.scope.split(/\s+/).includes(scope))) {
-    throw new ConnectionUnavailable();
+    throw new ConnectionUnavailable("invalid token response");
   }
   return { accessToken: result.access_token as string, refreshToken: result.refresh_token as string,
     expiresAt: Date.now() + result.expires_in * 1000, idToken: result.id_token as unknown };
@@ -65,14 +69,13 @@ async function tokens(form: Record<string, string>, request: typeof fetch, signa
 const deadline = (signal?: AbortSignal) => signal
   ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000);
 
-async function verifiedIdentity(idToken: string, clientId: string, keys: JWTVerifyGetKey, nonce?: string) {
-  const { payload } = await jwtVerify(idToken, keys, {
-    issuer, audience: clientId, algorithms: ["RS256"],
-    requiredClaims: nonce === undefined ? ["exp", "sub"] : ["exp", "sub", "nonce"],
-  });
-  if (typeof payload.sub !== "string" || !payload.sub || nonce !== undefined && payload.nonce !== nonce ||
+async function verifiedIdentity(idToken: string, clientId: string, keys: JWTVerifyGetKey, nonce?: string, relaxed = false) {
+  const { payload } = await jwtVerify(idToken, keys, relaxed
+    ? { issuer, algorithms: ["RS256"], requiredClaims: ["exp", "sub"] }
+    : { issuer, audience: clientId, algorithms: ["RS256"], requiredClaims: nonce === undefined ? ["exp", "sub"] : ["exp", "sub", "nonce"] });
+  if (typeof payload.sub !== "string" || !payload.sub || !relaxed && (nonce !== undefined && payload.nonce !== nonce ||
       (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== clientId) ||
-      (payload.azp !== undefined && payload.azp !== clientId)) throw new ConnectionUnavailable();
+      (payload.azp !== undefined && payload.azp !== clientId))) throw new ConnectionUnavailable();
   const auth = payload["https://api.openai.com/auth"];
   const raw = auth && typeof auth === "object" ? (auth as Record<string, unknown>).chatgpt_account_id : undefined;
   const accountId = typeof raw === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(raw) ? raw : undefined;
@@ -128,7 +131,11 @@ export async function pollDeviceCode(deviceAuthId: string, userCode: string, req
     body: JSON.stringify({ device_auth_id: deviceAuthId, user_code: userCode }),
   });
   if (res.status === 403 || res.status === 404) { await res.body?.cancel().catch(() => {}); return null; }
-  if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new ConnectionUnavailable(); }
+  if (!res.ok) {
+    const status = res.status;
+    await res.body?.cancel().catch(() => {});
+    throw new ConnectionUnavailable(`device token failed (${status})`);
+  }
   const result = await res.json();
   if (!opaque(result?.authorization_code) || result.authorization_code.length > 4096 ||
       typeof result?.code_verifier !== "string" || !verifierPattern.test(result.code_verifier) ||
@@ -147,8 +154,10 @@ export async function exchangeDeviceCode(input: {
   const received = await tokens({ grant_type: "authorization_code", code: input.grant.authorizationCode,
     redirect_uri: deviceRedirect, client_id: input.clientId, code_verifier: input.grant.codeVerifier },
   request, undefined, { strict: browser, resource: browser, endpoint: browser ? undefined : `${issuer}/oauth/token` });
-  if (!opaque(received.idToken)) throw new ConnectionUnavailable();
-  const identity = await verifiedIdentity(received.idToken, input.clientId, keys);
+  if (!opaque(received.idToken)) throw new ConnectionUnavailable("missing id token");
+  let identity: Awaited<ReturnType<typeof verifiedIdentity>>;
+  try { identity = await verifiedIdentity(received.idToken, input.clientId, keys, undefined, true); }
+  catch { throw new ConnectionUnavailable("identity verification failed"); }
   if (input.previous && input.previous.subject !== identity.subject) throw new ConnectionUnavailable();
   const models = browser ? await chatgptModels(received.accessToken, request)
     : await chatgptDeviceModels(received.accessToken, identity.accountId, request);
@@ -172,10 +181,14 @@ export async function chatgptDeviceModels(token: string, accountId?: string, req
     headers: { authorization: `Bearer ${token}`, "user-agent": userAgent, ...(accountId ? { "chatgpt-account-id": accountId } : {}) },
     signal: deadline(),
   });
-  if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new ConnectionUnavailable(); }
+  if (!res.ok) {
+    const status = res.status;
+    await res.body?.cancel().catch(() => {});
+    throw new ConnectionUnavailable(`model list failed (${status})`);
+  }
   const payload = await res.json();
   const list = payload?.models ?? payload?.data;
-  if (!Array.isArray(list)) throw new ConnectionUnavailable();
+  if (!Array.isArray(list)) throw new ConnectionUnavailable("invalid model list");
   return [...new Set<string>(list.flatMap((model) => {
     const entry = model as { slug?: unknown; id?: unknown; visibility?: unknown };
     const id = typeof entry.slug === "string" ? entry.slug : entry.id;

@@ -31,6 +31,7 @@ export function ChatGPTDeviceLogin({ locale, project, workspace, connection, req
         if (result.status === "pending") { timer = setTimeout(check, wait(challenge.interval)); return; }
         setChallenge(null);
         setFailure(result.status);
+        setStage(result.status === "failed" ? result.detail ?? result.stage : undefined);
       });
     };
     check();
