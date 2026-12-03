@@ -423,22 +423,27 @@ async function saveModel(pool: Pool, scope: { project: string } | { workspace: s
 
     let connection = form.connectionId ?? existing?.connection_id ?? models[0]?.connection_id;
     if (!project) {
-      if (!connection || !(await client.query(`
-        SELECT 1 FROM workspace_company_connections w JOIN connections c ON c.id=w.connection_id
-        WHERE w.workspace_id=$1 AND w.connection_id=$2 AND w.provider=$3 AND c.disabled_at IS NULL
-          AND (c.auth_mode='api-key' OR (c.auth_mode='chatgpt-oauth' AND c.provider='openai-chatgpt' AND $4=ANY(c.oauth_models)))
-      `, [workspace, connection, provider, model])).rowCount) throw new ConsoleNotFound();
+      if (!connection) throw new ConsoleNotFound();
+      const valid = await (provider === "openai-chatgpt"
+        ? client.query(`
+          SELECT 1 FROM workspace_company_connections w JOIN chatgpt_connections c ON c.id=w.connection_id
+          WHERE w.workspace_id=$1 AND w.connection_id=$2 AND w.provider=$3 AND c.disabled_at IS NULL AND $4=ANY(c.oauth_models)
+        `, [workspace, connection, provider, model])
+        : client.query(`
+          SELECT 1 FROM workspace_company_connections w JOIN connections c ON c.id=w.connection_id
+          WHERE w.workspace_id=$1 AND w.connection_id=$2 AND w.provider=$3 AND c.disabled_at IS NULL AND c.auth_mode='api-key'
+        `, [workspace, connection, provider]));
+      if (!valid.rowCount) throw new ConsoleNotFound();
     } else if (form.connectionId) {
       if (provider === "openai-chatgpt") {
         if (!(await client.query(`
-          SELECT 1 FROM connections c
-          WHERE c.id=$1 AND c.workspace_id=$2 AND c.provider='openai-chatgpt' AND c.disabled_at IS NULL
-            AND $3=ANY(c.oauth_models) AND (
-              EXISTS (SELECT 1 FROM project_company_connections a
-                WHERE a.workspace_id=$2 AND a.project_id=$4 AND a.connection_id=c.id)
-              OR EXISTS (SELECT 1 FROM workspace_company_connections w
-                WHERE w.workspace_id=$2 AND w.connection_id=c.id)
-            )
+          SELECT 1 FROM chatgpt_connections c
+          WHERE c.id=$1 AND c.workspace_id=$2 AND c.disabled_at IS NULL AND $3=ANY(c.oauth_models) AND (
+            EXISTS (SELECT 1 FROM project_company_connections a
+              WHERE a.workspace_id=$2 AND a.project_id=$4 AND a.connection_id=c.id)
+            OR EXISTS (SELECT 1 FROM workspace_company_connections w
+              WHERE w.workspace_id=$2 AND w.connection_id=c.id)
+          )
         `, [form.connectionId, project.workspace_id, model, projectId])).rowCount) {
           throw new RangeError("Model is not listed for this ChatGPT connection");
         }
