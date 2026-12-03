@@ -111,26 +111,13 @@ export const disconnectWorkspaceChatgpt = (pool: Pool, key: Buffer, workspace: s
   disconnect(pool, key, { workspace }, id, request);
 
 export async function chatgptInventory(pool: Pool, project: string) {
-  const { rows } = await pool.query<{ id: string; models: string[] | null }>(`
-    SELECT c.id,c.oauth_models AS models
-    FROM projects p JOIN chatgpt_connections c ON c.workspace_id=p.workspace_id
-    WHERE p.id=$1 AND c.disabled_at IS NULL AND (
-      EXISTS (SELECT 1 FROM project_company_connections a
-        WHERE a.workspace_id=p.workspace_id AND a.project_id=p.id AND a.connection_id=c.id)
-      OR EXISTS (SELECT 1 FROM workspace_company_connections w
-        WHERE w.workspace_id=p.workspace_id AND w.connection_id=c.id)
-    )
-  `, [project]);
-  return rows;
+  return (await pool.query<{ id: string; models: string[] | null }>(
+    "SELECT connection_id AS id, oauth_models AS models FROM console_chatgpt_project_inventory($1)", [project])).rows;
 }
 
 export async function chatgptWorkspaceInventory(pool: Pool, workspace: string) {
-  const { rows } = await pool.query<{ id: string; models: string[] | null }>(`
-    SELECT c.id,c.oauth_models AS models
-    FROM workspace_company_connections w JOIN chatgpt_connections c ON c.id=w.connection_id
-    WHERE w.workspace_id=$1 AND w.provider='openai-chatgpt' AND c.disabled_at IS NULL
-  `, [workspace]);
-  return rows;
+  return (await pool.query<{ id: string; models: string[] | null }>(
+    "SELECT connection_id AS id, oauth_models AS models FROM console_chatgpt_workspace_inventory($1)", [workspace])).rows;
 }
 
 export function chatgptAccess(pool: Pool, key: Buffer, request: typeof fetch = fetch) {
