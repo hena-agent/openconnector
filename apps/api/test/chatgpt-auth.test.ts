@@ -75,7 +75,7 @@ test("ChatGPT device authorization polls a one-time code and verifies identity w
       return Response.json({ access_token: "device-access", refresh_token: "device-refresh", id_token: idToken,
         token_type: "Bearer", expires_in: 3600, scope: "openid offline_access" });
     }
-    assert.equal(request.url, "https://chatgpt.com/backend-api/codex/models?client_version=0.160.0");
+    assert.equal(request.url, "https://chatgpt.com/backend-api/codex/models?client_version=0.200.0");
     assert.equal(request.headers.get("authorization"), "Bearer device-access");
     assert.equal(request.headers.get("chatgpt-account-id"), "account-fixture");
     return Response.json({ models: [{ slug: "gpt-device", visibility: "list" }, { slug: "hidden", visibility: "hide" }] });

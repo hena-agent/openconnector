@@ -96,6 +96,7 @@ if (adminEnabled) {
     CONNECTOR_ADMIN_TOKEN: adminToken,
     ADMIN_ACCESS_PROXY_SECRET: accessProxySecret,
     CONNECTOR_ADMIN_COMPANY_KEY: process.env.CONNECTOR_ADMIN_COMPANY_KEY,
+    CONNECTOR_CHATGPT_CLIENT_VERSION: process.env.CONNECTOR_CHATGPT_CLIENT_VERSION,
     BYOK_VAULT_URL: process.env.BYOK_VAULT_URL, BYOK_VAULT_WRAP_TOKEN: process.env.BYOK_VAULT_WRAP_TOKEN,
   };
   children.push(spawn(process.execPath, ["apps/console/launch.mjs", "start"], { env: adminEnv, stdio: "inherit" }));
