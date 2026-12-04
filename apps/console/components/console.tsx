@@ -13,7 +13,7 @@ import { CopyExample } from "./copy-example";
 import { DeleteModel } from "./delete-model";
 import { ChatGPTDeviceLogin } from "./chatgpt-device";
 import { requestStates } from "../lib/usage";
-import { accessOnly } from "../lib/server";
+import { accessOnly, inviteMode, localMode, type WorkspaceRole } from "../lib/server";
 
 type Data = Awaited<ReturnType<typeof projectDetails>>;
 type WorkspaceConnection = Awaited<ReturnType<typeof listWorkspaceConnections>>[number];
@@ -27,19 +27,20 @@ const icons: Record<Section, LucideIcon> = { overview: LayoutDashboard, projects
 function Title({ title, desc, tag }: { title: string; desc: string; tag?: string }) {
   return <header className="title">{tag && <p className="kicker">{tag}</p>}<h1>{title}</h1><p>{desc}</p></header>;
 }
-export function Shell({ locale, projects, project, workspace, active, children }: Localized & {
-  projects: ProjectSummary[]; project?: string; workspace?: string; active: Section; children: React.ReactNode;
+export function Shell({ locale, projects, project, workspace, active, children, canWrite = true }: Localized & {
+  projects: ProjectSummary[]; project?: string; workspace?: string; active: Section; children: React.ReactNode; canWrite?: boolean;
 }) {
   const t = words(locale);
   const menu = labels(locale);
   const workspaceId = workspace ?? projects.find((entry) => entry.id === project)?.workspace_id;
+  const hosted = inviteMode();
   const nav = <nav aria-label={t("사이드 메뉴", "Sidebar")}>
         <p className="kicker">{t("관리", "MANAGE")}</p>
-        {sections.map((section) => {
+        {sections.filter(section => !hosted || (section !== "settings" && (section !== "keys" || canWrite))).map((section) => {
           const unavailable = !project && section !== "projects" && section !== "settings" && section !== "providers";
-          const href = section === "providers" ? workspaceConnectionsUrl(locale, workspaceId) : url(locale, section, project);
+          const href = section === "providers" ? hosted ? `/${locale}/workspaces` : workspaceConnectionsUrl(locale, workspaceId) : url(locale, section, project);
           const Icon = icons[section];
-          const content = <><Icon size={18} strokeWidth={1.75} aria-hidden="true" />{menu[section]}</>;
+          const content = <><Icon size={18} strokeWidth={1.75} aria-hidden="true" />{hosted && section === "providers" ? t("워크스페이스", "Workspaces") : menu[section]}</>;
           return unavailable
             ? <span className="nav-item disabled" key={section}>{content}</span>
             : <Link className="nav-item" key={section} href={href} aria-current={active === section ? "page" : undefined}>
@@ -54,17 +55,17 @@ export function Shell({ locale, projects, project, workspace, active, children }
         <button popoverTarget="mobile-navigation" aria-label={`${menu[active]} · ${t("메뉴", "Menu")}`}><span>{menu[active]}</span><Menu size={18} /></button>
         <div id="mobile-navigation" popover="auto">{nav}</div>
       </div>
-      <p className="sidebar-footer"><i />{t("로컬 전용", "Local only")}</p>
+      <p className="sidebar-footer"><i />{hosted ? t("초대 전용", "Invite only") : t("로컬 전용", "Local only")}</p>
     </aside>
     <div className="workspace">
       <header className="topbar">
         <ProjectSwitcher locale={locale} selected={project} allHref={url(locale, "projects")}
-          options={projects.map((p) => ({ id: p.id, label: nameOf(p), href: url(locale, active === "projects" ? "overview" : active, p.id) }))} />
+           options={projects.map((p) => ({ id: p.id, label: nameOf(p), href: url(locale, hosted || active === "projects" ? "overview" : active, p.id) }))} />
         <div className="top-actions">
           <LanguagePicker locale={locale} />
-          {accessOnly()
+           {!localMode() && (accessOnly()
             ? <a className="logout" href="/cdn-cgi/access/logout" aria-label={t("Access 로그아웃", "Log out of Access")} title={t("Access 로그아웃", "Log out of Access")}><LogOut size={16} /><span>{t("Access 로그아웃", "Log out of Access")}</span></a>
-            : <form action={logout.bind(null, locale)}><button className="logout" aria-label={t("로그아웃", "Log out")} title={t("로그아웃", "Log out")}><LogOut size={16} /><span>{t("로그아웃", "Log out")}</span></button></form>}
+             : <form action={logout.bind(null, locale)}><button className="logout" aria-label={t("로그아웃", "Log out")} title={t("로그아웃", "Log out")}><LogOut size={16} /><span>{t("로그아웃", "Log out")}</span></button></form>)}
         </div>
       </header>
       <main className="content" id="main" tabIndex={-1}>{children}</main>
@@ -75,6 +76,9 @@ export function Flash({ locale, error, notice }: Localized & { error?: string; n
   const t = words(locale);
   const messages: Record<string,string> = {
     credentials:t("관리자 토큰을 확인하세요.","Check the administrator token."), rate:t("잠시 후 다시 시도하세요.","Try again in a minute."),
+    link: t("로그인 링크가 만료되었거나 이미 사용되었습니다. 새 링크를 요청하세요.", "This sign-in link expired or was already used. Request a new one."),
+    invite: t("초대를 보낼 수 없습니다. 이미 팀원이거나 최근에 보낸 초대인지 확인하세요.", "Could not send an invitation. Check for an existing member or a recently sent invitation."),
+    mail: t("초대는 저장되었지만 메일을 보내지 못했습니다. 잠시 후 다시 보내세요.", "The invitation was saved but email delivery failed. Try sending it again shortly."),
     invalid:t("필수 값, 숫자 및 별칭 형식을 확인하세요.","Check the required values, numbers, and alias format."),
     encryption:t("공급자 API 키를 저장할 암호화 설정이 없습니다.","Provider API key encryption is not configured."),
     "key-required":t("이 프로젝트의 첫 공급자 연결에는 API 키가 필요합니다.","Enter an API key to set up this provider for the first time."),
@@ -92,6 +96,8 @@ export function Flash({ locale, error, notice }: Localized & { error?: string; n
   };
   if (error) return <p className="alert" role="alert">{Object.hasOwn(messages, error) ? messages[error] : t("작업을 완료하지 못했습니다.","The action could not be completed.")}</p>;
   const notices: Record<string, string> = {
+    invited: t("초대 메일을 보냈습니다.", "Invitation email sent."),
+    link: t("초대받은 주소라면 로그인 링크를 보냈습니다.", "If this address has access, you’ll receive a sign-in link."),
     "project-created": t("프로젝트를 만들었습니다. 공급자를 연결하세요.","Project created. Connect your first provider."),
     "connection-created": t("연결을 추가했습니다. 모델에서 이 연결을 선택하세요.", "Connection added. Select it when adding a model."),
     "connection-rotated": t("연결 키를 교체했습니다.", "Connection key rotated."),
@@ -106,40 +112,56 @@ export function Flash({ locale, error, notice }: Localized & { error?: string; n
   };
   return notice ? <p className="notice" role="status">{Object.hasOwn(notices, notice) ? notices[notice] : t("변경 사항을 저장했습니다.","Changes saved.")}</p> : null;
 }
-export function Login({ locale, error }: Localized & { error?: string }) {
+export function Login({ locale, error, notice }: Localized & { error?: string; notice?: string }) {
   const t = words(locale);
+  const hosted = inviteMode();
   return <main className="login" id="main"><div className="login-top"><span className="brand">OpenConnector</span><LanguagePicker locale={locale} /></div>
     <section className="panel login-panel">
-      <Title title={t("운영 콘솔 로그인", "Sign in to the console")} desc={t("로컬 관리자 토큰으로 로그인하세요.", "Use your local administrator token.")} />
-      <Flash locale={locale} error={error} />
+      <Title title={t("운영 콘솔 로그인", "Sign in to the console")} desc={hosted
+        ? t("초대받은 이메일로 로그인 링크를 받으세요.", "Request a sign-in link for your invited email address.")
+        : t("로컬 관리자 토큰으로 로그인하세요.", "Use your local administrator token.")} />
+      <Flash locale={locale} error={hosted && error && error !== "invalid" ? "link" : error} notice={notice} />
       <form action={login.bind(null, locale)} className="form">
-        <label>{t("관리자 토큰", "Administrator token")}<input name="token" type="password" required autoComplete="current-password" /></label>
-        <button className="primary">{t("로그인", "Sign in")}</button>
+        {hosted ? <label>{t("이메일", "Email")}<input name="email" type="email" required autoComplete="email" maxLength={254} /></label>
+          : <label>{t("관리자 토큰", "Administrator token")}<input name="token" type="password" required autoComplete="current-password" /></label>}
+        <button className="primary">{hosted ? t("로그인 링크 보내기", "Send sign-in link") : t("로그인", "Sign in")}</button>
       </form>
     </section>
   </main>;
 }
-export function Projects({ locale, projects, workspaces, workspace, provider, create }: Localized & {
-  projects: ProjectSummary[]; workspaces: string[]; workspace?: string; provider?: string; create: boolean;
+export function Projects({ locale, projects, workspaces, workspace, provider, create, writable = workspaces }: Localized & {
+  projects: ProjectSummary[]; workspaces: string[]; workspace?: string; provider?: string; create: boolean; writable?: string[];
 }) {
   const t = words(locale);
+  const hosted = inviteMode();
+  const canCreate = !hosted || writable.length > 0;
   return <><Title title={t("프로젝트", "Projects")} desc={t("프로젝트마다 모델, API 키, 예산을 따로 관리합니다.", "Manage models, API keys, and budgets separately for each project.")} />
       <section className="panel"><div className="section-heading"><h2>{t("프로젝트 목록", "Project list")}</h2>
-        <Link className="button-link primary" href={`?create=1${workspace ? `&workspace=${workspace}` : ""}${provider && isProviderId(provider) ? `&provider=${provider}` : ""}#new-project`}><Plus size={16} />{t("프로젝트 추가", "Add project")}</Link></div>
+        {canCreate && <Link className="button-link primary" href={`?create=1${workspace ? `&workspace=${workspace}` : ""}${provider && isProviderId(provider) ? `&provider=${provider}` : ""}#new-project`}><Plus size={16} />{t("프로젝트 추가", "Add project")}</Link>}</div>
       {projects.length ? <ul className="rows">{projects.map((p) => <li key={p.id}><Link className="project-name" href={url(locale,"overview",p.id)}><Folder size={16} />{nameOf(p)}</Link>
-        <RowMenu label={`${t("프로젝트 관리", "Manage project")}: ${nameOf(p)}`}><RowMenuItem asChild><Link href={workspaceConnectionsUrl(locale, p.workspace_id)}><Blocks />{labels(locale).providers}</Link></RowMenuItem></RowMenu>
+         {!hosted && <RowMenu label={`${t("프로젝트 관리", "Manage project")}: ${nameOf(p)}`}><RowMenuItem asChild><Link href={workspaceConnectionsUrl(locale, p.workspace_id)}><Blocks />{labels(locale).providers}</Link></RowMenuItem></RowMenu>}
       </li>)}</ul> : <p className="empty">{t("등록된 프로젝트가 없습니다.", "No projects yet.")}</p>}</section>
-      {(create || !projects.length) && <section className="panel compact" id="new-project"><h2>{t("새 프로젝트", "New project")}</h2><form action={addProject.bind(null, locale)} className="form">
+       {canCreate && (create || !projects.length) && <section className="panel compact" id="new-project"><h2>{t("새 프로젝트", "New project")}</h2><form action={addProject.bind(null, locale)} className="form">
         {provider && isProviderId(provider) && <input type="hidden" name="provider" value={provider} />}
         <label>{t("프로젝트 이름", "Project name")}<input name="name" maxLength={80} required /></label>
-        <WorkspacePicker locale={locale} workspaces={workspaces} workspace={workspace} />
+         <WorkspacePicker locale={locale} workspaces={writable} workspace={workspace && writable.includes(workspace) ? workspace : undefined} allowNew={!hosted} />
         <button className="primary">{t("프로젝트 만들기", "Create project")}</button>
       </form></section>}</>;
 }
 
-export function WorkspaceList({ locale, projects, workspaces }: Localized & { projects: ProjectSummary[]; workspaces: string[] }) {
+export function WorkspaceList({ locale, projects, workspaces, roles }: Localized & {
+  projects: ProjectSummary[]; workspaces: string[]; roles?: Map<string, WorkspaceRole>;
+}) {
   const t = words(locale);
   const members = Map.groupBy(projects, (project) => project.workspace_id);
+  if (roles) return <section className="panel">
+    <h1>{t("워크스페이스", "Workspaces")}</h1>
+    <Link href={`/${locale}/invitations`}>{t("받은 초대", "My invitations")}</Link>
+    <ul className="rows">{workspaces.map(id => <li key={id}>
+      <Link href={`/${locale}/projects?workspace=${id}`}><code>{short(id)}</code></Link>
+      {roles.get(id) === "owner" && <Link href={`/${locale}/workspaces/${id}/members`}>{t("팀원 관리", "Team members")}</Link>}
+    </li>)}</ul>
+  </section>;
   return <>
     <Title title={labels(locale).providers}
       desc={t("회사 API 키는 워크스페이스에 한 번 등록하고, 같은 워크스페이스의 프로젝트에서 골라 씁니다.",
@@ -164,7 +186,7 @@ function remaining(limit: string, calculated: string, reserved: string) {
   const result = BigInt(limit) - BigInt(calculated) - BigInt(reserved);
   return dollars(result > 0n ? result : 0n);
 }
-export function Overview({ locale, data }: Localized & { data: Data }) {
+export function Overview({ locale, data, canWrite = true }: Localized & { data: Data; canWrite?: boolean }) {
   const t = words(locale);
   const project = data.project.id;
   const routes = data.routes.filter(r => r.is_default);
@@ -172,19 +194,20 @@ export function Overview({ locale, data }: Localized & { data: Data }) {
   const recent = data.usage.filter(r => r.state === "unconfirmed" || r.state === "not_sent").slice(0,5);
   return <><Title title={nameOf(data.project)} tag={t("프로젝트 개요", "PROJECT OVERVIEW")} desc={t("연결 상태와 남은 예산을 확인하세요.", "Check model connections and remaining budget.")} />
     <div className="metrics">
-      <Link href={url(locale, "providers", project)}><span>{t("사용 가능한 기본 모델", "Available defaults")}</span><strong>{routes.filter(r => !r.disabled_at).length}<small> / 3</small></strong></Link>
+       {inviteMode() ? <div><span>{t("사용 가능한 기본 모델", "Available defaults")}</span><strong>{routes.filter(r => !r.disabled_at).length}<small> / 3</small></strong></div>
+         : <Link href={url(locale, "providers", project)}><span>{t("사용 가능한 기본 모델", "Available defaults")}</span><strong>{routes.filter(r => !r.disabled_at).length}<small> / 3</small></strong></Link>}
       <Link href={url(locale, "usage", project)}><span>{t("이번 달 남은 운영 예산", "Monthly budget remaining")}</span><strong>{remaining(data.project.project_budget, data.spend.settled, data.spend.reserved)}</strong></Link>
-      <Link href={url(locale, "keys", project)}><span>{t("표시된 활성 API 키", "Active keys in list")}</span><strong>{activeKeys}</strong></Link>
+       {canWrite && <Link href={url(locale, "keys", project)}><span>{t("표시된 활성 API 키", "Active keys in list")}</span><strong>{activeKeys}</strong></Link>}
     </div>
-    {!routes.length || !activeKeys ? <section className="panel"><h2>{t("시작하기", "Get started")}</h2>
+     {!inviteMode() && (!routes.length || !activeKeys) ? <section className="panel"><h2>{t("시작하기", "Get started")}</h2>
       <ol className="setup"><li>{t("프로젝트 만들기 완료", "Project created")}</li><li><Link href={url(locale, "providers", project)}>{t("공급자 연결 및 기본 모델 설정", "Connect a provider and set a default")}</Link></li><li><Link href={url(locale, "keys", project)}>{t("프로젝트 API 키 발급", "Issue a project API key")}</Link></li></ol>
     </section> : null}
     <section className="panel"><h2>{t("확인이 필요한 최근 요청", "Recent requests to review")}</h2>
       {recent.length ? <ul className="rows">{recent.map(r => <li key={r.id}><Link href={url(locale,"usage",project)}>{r.provider_model}</Link><span>{clock(r.created_at,locale)}</span></li>)}</ul>
       : <p className="empty">{t("최근 요청에 확인이 필요한 항목이 없습니다.", "No recent requests need review.")}</p>}</section>
-    <section className="panel compact"><h2>{t("프로젝트 이름", "Project name")}</h2><form className="inline" action={update.bind(null,locale,project,"rename")}>
+     {canWrite && <section className="panel compact"><h2>{t("프로젝트 이름", "Project name")}</h2><form className="inline" action={update.bind(null,locale,project,"rename")}>
       <label>{t("이름", "Name")}<input name="name" defaultValue={data.project.name ?? ""} required maxLength={80} /></label><button>{t("이름 저장", "Save name")}</button>
-    </form></section>
+     </form></section>}
   </>;
 }
 
@@ -598,10 +621,10 @@ export function Keys({ locale, data, apiBase, byok }: Localized & { data: Data; 
   {k.revoked_at ? <span className="status">{t("폐기됨", "Revoked")}</span> : <RowMenu label={`${t("키 관리", "Manage key")}: ${short(k.id)}`}>
     <RowAction destructive action={update.bind(null,locale,project,"revoke-key")} fields={{key_id: k.id}}><Unplug />{t("키 폐기", "Revoke key")}</RowAction>
   </RowMenu>}</li>)}</ul> : <p className="empty">{t("발급된 키가 없습니다.", "No API keys issued yet.")}</p>}
-  </section><QuickStart key={project} locale={locale} project={project} routes={data.routes} apiBase={apiBase} byok={byok} /></>;
+   </section><QuickStart key={project} locale={locale} project={project} routes={data.routes} apiBase={apiBase} byok={byok} managed={inviteMode()} /></>;
 }
-function Budget({ locale, project, target, limit, settled, reserved }: Localized & {
-  project: string; target: "project"|"workspace"; limit: string; settled: string; reserved: string;
+function Budget({ locale, project, target, limit, settled, reserved, editable }: Localized & {
+  project: string; target: "project"|"workspace"; limit: string; settled: string; reserved: string; editable: boolean;
 }) {
   const t = words(locale);
   const used = BigInt(settled) + BigInt(reserved);
@@ -611,11 +634,13 @@ function Budget({ locale, project, target, limit, settled, reserved }: Localized
   return <section className="panel"><h2>{title}</h2><p className="amount">{remaining(limit,settled,reserved)} <small>/ {dollars(limit)}</small></p>
     <meter min={0} max={100} value={fill} aria-label={title} />
     <p className="help">{t("사용", "Used")} {dollars(settled)} · {t("예약", "Reserved")} {dollars(reserved)}</p>
-    <form className="inline" action={update.bind(null,locale,project,"budget")}>
+    {editable && <form className="inline" action={update.bind(null,locale,project,"budget")}>
       <input type="hidden" name="target" value={target} /><label>{t("월 한도 (USD)", "Monthly limit (USD)")}<input name="amount" inputMode="decimal" required defaultValue={dollars(limit,false)} /></label><button>{t("저장", "Save")}</button>
-    </form></section>;
+    </form>}</section>;
 }
-export function Usage({ locale, data, filters }: Localized & { data: Data; filters: UsageFilter }) {
+export function Usage({ locale, data, filters, projectBudget = true, workspaceBudget = true }: Localized & {
+  data: Data; filters: UsageFilter; projectBudget?: boolean; workspaceBudget?: boolean;
+}) {
   const t = words(locale);
   const raw = data.spend;
   const text: Record<string, string> = requestStates(locale);
@@ -638,8 +663,8 @@ export function Usage({ locale, data, filters }: Localized & { data: Data; filte
     company_connection_rotated:t("공급자 API 키 교체","Provider API key rotated"),
   };
   return <><Title title={labels(locale).usage} desc={t("운영 계정의 월 예산과 최근 요청을 확인합니다. 시간 기준은 UTC입니다.", "Review the managed account's monthly budget and recent requests. Times are in UTC.")} />
-  <div className="columns even"><Budget locale={locale} project={data.project.id} target="project" limit={data.project.project_budget} settled={raw.settled} reserved={raw.reserved} />
-  <Budget locale={locale} project={data.project.id} target="workspace" limit={data.project.workspace_budget} settled={raw.workspace_settled} reserved={raw.workspace_reserved} /></div>
+  <div className="columns even"><Budget locale={locale} project={data.project.id} target="project" limit={data.project.project_budget} settled={raw.settled} reserved={raw.reserved} editable={projectBudget} />
+  <Budget locale={locale} project={data.project.id} target="workspace" limit={data.project.workspace_budget} settled={raw.workspace_settled} reserved={raw.workspace_reserved} editable={workspaceBudget} /></div>
   <section className="panel" aria-labelledby="recent-requests">
     <h2 id="recent-requests">{t("최근 요청", "Recent requests")}</h2>
     <form className="usage-filters" method="get" action={usagePath} aria-label={t("요청 필터", "Request filters")}

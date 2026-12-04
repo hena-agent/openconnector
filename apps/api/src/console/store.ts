@@ -82,8 +82,10 @@ async function lockProject(client: PoolClient, projectId: string) {
   return current;
 }
 
-export async function listProjects(pool: Pool) {
-  return (await pool.query<ProjectSummary>(`${projectSelect} ORDER BY p.workspace_id,p.id`)).rows;
+export async function listProjects(pool: Pool, workspaces?: string[]) {
+  const filter = workspaces === undefined ? "" : "WHERE p.workspace_id=ANY($1::uuid[])";
+  return (await pool.query<ProjectSummary>(`${projectSelect} ${filter} ORDER BY p.workspace_id,p.id`,
+    workspaces === undefined ? [] : [workspaces])).rows;
 }
 
 export async function listWorkspaces(pool: Pool) {

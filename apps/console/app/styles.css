@@ -65,7 +65,7 @@ button.danger{color:var(--danger);border-color:var(--line)}button.danger:hover{b
 .panel h2{font-size:1.05rem;line-height:1.3;margin:0 0 .8rem;letter-spacing:-.025em}.compact{max-width:34rem}
 .columns{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.15fr);gap:1rem}.columns.even{grid-template-columns:repeat(2,minmax(0,1fr))}
 .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;margin-bottom:1rem}
-.metrics a{padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:7px;text-decoration:none;color:var(--ink);min-width:0}
+.metrics>a,.metrics>div{padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:7px;text-decoration:none;color:var(--ink);min-width:0}
 .metrics a:hover{border-color:var(--accent)}.metrics span{color:var(--ink-muted);font-size:.84rem}.metrics strong,.amount{display:block;font-size:1.7rem;letter-spacing:-.055em;overflow-wrap:anywhere}.metrics small,.amount small{font-size:.83rem;color:var(--ink-muted)}
 .amount{margin:.2rem 0}.setup{margin:.45rem 0;padding-left:1.25rem}.setup li{padding:.3rem 0}
 .form{display:grid;gap:.75rem;justify-items:start}.form>label,.fields{width:100%}
@@ -217,6 +217,6 @@ meter{width:100%;height:.65rem;accent-color:var(--accent)}
   .topbar{align-items:center;min-height:52px;flex-wrap:nowrap}.top-actions{flex:none;gap:.25rem}.top-actions button{min-height:36px;padding:.25rem .5rem;font-size:.8rem}
   .top-actions .logout{min-width:36px}.logout span,.top-actions .language-trigger .picker-chevron{display:none}
   .project-switch{flex:1;max-width:none}
-  .metrics{grid-template-columns:1fr}.metrics a{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+  .metrics{grid-template-columns:1fr}.metrics>a,.metrics>div{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
 }
 @media(max-width:360px){.fields{grid-template-columns:1fr}}

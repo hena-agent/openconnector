@@ -11,20 +11,25 @@ const adminOrigin = process.env.ADMIN_ORIGIN;
 const accessIssuer = process.env.ADMIN_ACCESS_ISSUER;
 const accessAudience = process.env.ADMIN_ACCESS_AUDIENCE;
 const adminToken = process.env.CONNECTOR_ADMIN_TOKEN;
-const adminEnabled = Boolean(accessIssuer || accessAudience);
+const inviteMode = process.env.ADMIN_AUTH_MODE === "invite";
+if (process.env.ADMIN_AUTH_MODE && !["legacy", "invite"].includes(process.env.ADMIN_AUTH_MODE)) {
+  throw new Error("Disco supports legacy and invite console auth");
+}
+const adminEnabled = inviteMode || Boolean(accessIssuer || accessAudience);
 const adminHost = adminEnabled ? new URL(adminOrigin).host : undefined;
-if (adminEnabled && (!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(accessIssuer ?? "") ||
-    !/^[a-f0-9]{64}$/.test(accessAudience ?? "") || `https://${adminHost}` !== adminOrigin ||
-    !process.env.ADMIN_DATABASE_URL || (adminToken && !/^[a-f0-9]{64}$/i.test(adminToken)))) {
+if (adminEnabled && (`https://${adminHost}` !== adminOrigin || !process.env.ADMIN_DATABASE_URL ||
+    (!inviteMode && (!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(accessIssuer ?? "") ||
+      !/^[a-f0-9]{64}$/.test(accessAudience ?? "") || (adminToken && !/^[a-f0-9]{64}$/i.test(adminToken)))))) {
   throw new Error("Invalid Disco admin origin, Cloudflare Access settings, or admin credentials");
 }
-const signingKeys = adminEnabled
+const signingKeys = adminEnabled && !inviteMode
   ? createRemoteJWKSet(new URL("/cdn-cgi/access/certs", accessIssuer))
   : undefined;
 // Only the Access proxy and the loopback console share this per-start secret.
-const accessProxySecret = adminEnabled && !adminToken ? randomBytes(32).toString("hex") : undefined;
+const accessProxySecret = signingKeys && !adminToken ? randomBytes(32).toString("hex") : undefined;
 
 async function allowed(req) {
+  if (inviteMode) return req.headers.host === adminHost;
   const assertion = req.headers["cf-access-jwt-assertion"];
   if (!signingKeys || req.headers.host !== adminHost || typeof assertion !== "string") return false;
   try {
@@ -96,6 +101,11 @@ if (adminEnabled) {
     ADMIN_DATABASE_URL: process.env.ADMIN_DATABASE_URL,
     ADMIN_GATEWAY_ORIGIN: process.env.ADMIN_GATEWAY_ORIGIN ?? `${adminOrigin}/api`,
     CONNECTOR_ADMIN_TOKEN: adminToken,
+    ADMIN_AUTH_MODE: process.env.ADMIN_AUTH_MODE,
+    ADMIN_AUTH_SECRET: process.env.ADMIN_AUTH_SECRET,
+    ADMIN_MAIL_FROM: process.env.ADMIN_MAIL_FROM,
+    ADMIN_MAIL_SMTP_URL: process.env.ADMIN_MAIL_SMTP_URL,
+    ADMIN_RESEND_API_KEY: process.env.ADMIN_RESEND_API_KEY,
     ADMIN_ACCESS_PROXY_SECRET: accessProxySecret,
     CONNECTOR_ADMIN_COMPANY_KEY: process.env.CONNECTOR_ADMIN_COMPANY_KEY,
     CONNECTOR_CHATGPT_CLIENT_VERSION: process.env.CONNECTOR_CHATGPT_CLIENT_VERSION,

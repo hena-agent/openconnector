@@ -10,7 +10,8 @@ export function proxy(request: NextRequest) {
       (request.method === "POST" && request.headers.get("origin") !== origin.origin)) {
     return new NextResponse(null, { status: 403, headers: { "cache-control": "no-store" } });
   }
-  if (!/^\/(?:ko|en)(?:\/|$)/.test(path)) {
+  const confirmation = process.env.ADMIN_AUTH_MODE === "invite" && path === "/api/auth/confirm";
+  if (!confirmation && !/^\/(?:ko|en)(?:\/|$)/.test(path)) {
     const locale = /^en\b/i.test(request.headers.get("accept-language") ?? "") ? "en" : "ko";
     const url = new URL(origin);
     url.pathname = `${request.nextUrl.basePath}/${locale}${path === "/" ? "" : path}`;

@@ -1,5 +1,7 @@
 // Preloaded only by the browser fixture. Never contact OpenAI from this test process.
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { appendFile, mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: "jwk" }), kid: "browser-fixture", alg: "RS256" };
@@ -11,6 +13,13 @@ let devicePolls = 0;
 
 globalThis.fetch = async function (input, init) {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+  if (url.href === "https://api.resend.com/emails") {
+    const mailbox = process.env.TEST_CONSOLE_MAILBOX;
+    if (!mailbox) throw new Error("No test mailbox configured");
+    await mkdir(dirname(mailbox), { recursive: true });
+    await appendFile(mailbox, `${JSON.stringify(await new Request(url, init).json())}\n`);
+    return Response.json({ id: "console-mail" });
+  }
   if (url.hostname === "auth.openai.com" || url.hostname === "api.openai.com" || url.hostname === "chatgpt.com") {
     if (url.href === "https://auth.openai.com/.well-known/jwks.json") return Response.json({ keys: [jwk] });
     if (url.href === "https://auth.openai.com/api/accounts/deviceauth/usercode") {

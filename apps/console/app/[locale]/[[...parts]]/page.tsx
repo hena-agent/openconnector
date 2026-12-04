@@ -1,12 +1,16 @@
 import { listCompanyConnections, listProjects, listWorkspaceConnections, listWorkspaceModels, listWorkspaces, projectDetails, ConsoleNotFound } from "@connector/api/console-store";
 import { notFound, redirect } from "next/navigation";
-import { accessOnly, authenticated, canStoreCompany, configuredApiBase, db, environment, requireSession, validId, vault } from "../../../lib/server";
+import { accessOnly, authenticated, canStoreCompany, configuredApiBase, db, environment, inviteMode, localMode, requireScope, requireSession, userSession, validId, vault, workspaceRoles } from "../../../lib/server";
 import { isLocale, url, workspaceConnectionsUrl } from "../../../lib/locale";
 import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash, WorkspaceList } from "../../../components/console";
 import type { Section } from "../../../lib/locale";
 import { readUsageFilter } from "../../../lib/usage";
 import { localOAuthPreview } from "../../../lib/origin";
 import { chatgptInventory, chatgptWorkspaceInventory } from "@connector/api/chatgpt-connections";
+import { consoleHref } from "../../../lib/auth";
+import { pendingInvitations, workspaceTeam } from "../../../lib/members";
+import { ConfirmLogin } from "../../../components/confirm-login";
+import { Invitations, Team } from "../../../components/members";
 
 type Query = Record<string, string | string[] | undefined>;
 const one = (x: string | string[] | undefined) => typeof x === "string" ? x : undefined;
@@ -19,24 +23,45 @@ export default async function Page({ params, searchParams }: {
   if (!isLocale(locale)) notFound();
   const query = await searchParams;
   const [group, id, view] = parts;
+  const hosted = inviteMode();
+  if (hosted && group === "verify" && parts.length === 1) {
+    return <ConfirmLogin locale={locale} endpoint={consoleHref("/api/auth/confirm")} />;
+  }
   if (group === "login" && parts.length === 1) {
     if (await authenticated()) redirect(`/${locale}`);
-    if (accessOnly()) notFound();
-    return <Login locale={locale} error={one(query.error)} />;
+    if (accessOnly() || localMode()) notFound();
+    return <Login locale={locale} error={one(query.error)} notice={one(query.notice)} />;
   }
   await requireSession(locale);
-  const projects = await listProjects(db()).catch(() => null);
+  const session = await userSession();
+  if (hosted && !session?.user.emailVerified) notFound();
+  const roles = session ? await workspaceRoles(session.user.id) : undefined;
+  const scoped = roles ? [...roles.keys()] : undefined;
+  const projects = hosted ? await listProjects(db(), scoped ?? []) : await listProjects(db()).catch(() => null);
+  const flash = <Flash locale={locale} error={one(query.error)} notice={one(query.notice)} />;
+  if (session && (group === "invitations" && parts.length === 1 || !group && !scoped?.length)) {
+    return <Shell locale={locale} active="providers" projects={projects ?? []}>
+      <Invitations locale={locale} invitations={await pendingInvitations(session.user.email)} />
+    </Shell>;
+  }
+  if (hosted && group === "workspaces" && id && validId(id) && view === "members" && parts.length === 3) {
+    await requireScope(locale, { workspace: id }, "owner");
+    return <Shell locale={locale} active="providers" projects={projects ?? []} workspace={id}>
+      <Team locale={locale} workspace={id} team={await workspaceTeam(id)} error={one(query.error)} notice={one(query.notice)} />
+    </Shell>;
+  }
   if (!group) {
     if (!projects) redirect(url(locale, "settings"));
     const first = projects[0]?.id;
     if (first) redirect(url(locale, "overview", first));
+    if (hosted) redirect(url(locale, "projects"));
     const workspaces = await listWorkspaces(db());
     redirect(workspaceConnectionsUrl(locale, workspaces.length === 1 ? workspaces[0] : undefined));
   }
   const company = canStoreCompany();
   const byok = Boolean(vault());
-  const flash = <Flash locale={locale} error={one(query.error)} notice={one(query.notice)} />;
   if (group === "settings" && parts.length === 1) {
+    if (hosted) notFound();
     const selected = projects?.find((project) => project.id === query.project)?.id;
     const readiness = await environment().catch(() => undefined);
     return <Shell locale={locale} active="settings" project={selected} projects={projects ?? []}>
@@ -45,19 +70,22 @@ export default async function Page({ params, searchParams }: {
   }
   if (!projects) redirect(url(locale, "settings"));
   if (group === "projects" && parts.length === 1) {
-    const workspaces = await listWorkspaces(db());
-    if (!workspaces.length) redirect(workspaceConnectionsUrl(locale));
+    const workspaces = scoped ?? await listWorkspaces(db());
+    if (!workspaces.length) redirect(hosted ? `/${locale}/invitations` : workspaceConnectionsUrl(locale));
     const workspace = workspaces.find((id) => id === query.workspace);
+    const shown = hosted && workspace ? projects.filter(p => p.workspace_id === workspace) : projects;
+    const writable = roles && workspaces.filter(workspace => roles.get(workspace) !== "viewer");
     return <Shell locale={locale} active="projects" projects={projects} workspace={workspace}>
-      {flash}<Projects locale={locale} projects={projects} workspaces={workspaces} workspace={workspace} provider={one(query.provider)} create={query.create === "1" || !!query.provider} />
+      {flash}<Projects locale={locale} projects={shown} workspaces={workspaces} workspace={workspace} writable={writable} provider={one(query.provider)} create={query.create === "1" || !!query.provider} />
     </Shell>;
   }
   if (group === "workspaces" && parts.length === 1) {
     return <Shell locale={locale} active="providers" projects={projects}>
-      {flash}<WorkspaceList locale={locale} projects={projects} workspaces={await listWorkspaces(db())} />
+      {flash}<WorkspaceList locale={locale} projects={projects} workspaces={scoped ?? await listWorkspaces(db())} roles={roles} />
     </Shell>;
   }
   if (group === "workspaces" && id && validId(id) && view === "connections" && parts.length === 3) {
+    if (hosted) notFound();
     if (!(await listWorkspaces(db())).includes(id)) notFound();
     const provider = query.provider === "openai" && query.auth === "chatgpt" ? "openai-chatgpt" : one(query.provider);
     const [workspaceConnections, routes, planModels] = await Promise.all([
@@ -75,6 +103,9 @@ export default async function Page({ params, searchParams }: {
   if (group !== "projects" || !id || !validId(id) || parts.length > 3 ||
       (view && view !== "providers" && view !== "keys" && view !== "usage")) notFound();
   const section: Section = view as Section ?? "overview";
+  const role = roles && roles.get(projects.find(project => project.id === id)?.workspace_id ?? "");
+  const canWrite = !hosted || role === "owner" || role === "admin";
+  if (hosted && (!role || section === "providers" || (section === "keys" && !canWrite))) notFound();
   const filters = section === "usage" ? readUsageFilter(query) : {};
   let details: Awaited<ReturnType<typeof projectDetails>>;
   try { details = await projectDetails(db(), id, filters); }
@@ -87,14 +118,14 @@ export default async function Page({ params, searchParams }: {
     query.provider === "openai" && query.auth === "chatgpt" ||
     typeof query.model === "string" && details.routes.some((route) => route.id === query.model && route.provider === "openai-chatgpt"));
   const planModels = chatgpt ? await chatgptInventory(db(), id).catch(() => []) : [];
-  return <Shell locale={locale} active={section} project={id} projects={projects}>
+  return <Shell locale={locale} active={section} project={id} projects={projects} canWrite={canWrite}>
     {flash}
-    {section === "overview" && <Overview locale={locale} data={details} />}
+    {section === "overview" && <Overview locale={locale} data={details} canWrite={canWrite} />}
     {section === "providers" && <Routing locale={locale} routes={details.routes} workspace={details.project.workspace_id} project={id}
       connections={connections} workspaceConnections={workspaceConnections} company={company} byok={byok}
       type={one(query.type)} selected={one(query.provider)} model={one(query.model)} chatgpt={chatgpt} allowChatgpt
       localChatgpt={localOAuthPreview()} connection={one(query.connection)} planModels={planModels} />}
     {section === "keys" && <Keys locale={locale} data={details} apiBase={configuredApiBase()} byok={byok} />}
-    {section === "usage" && <Usage locale={locale} data={details} filters={filters} />}
+    {section === "usage" && <Usage locale={locale} data={details} filters={filters} projectBudget={!hosted || role === "owner"} workspaceBudget={!hosted} />}
   </Shell>;
 }

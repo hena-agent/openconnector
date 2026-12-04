@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { get } from "node:http";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
@@ -31,9 +32,9 @@ async function freePort() {
   });
 }
 
-function probeConsole(port: number, host: string) {
+function probeConsole(port: number, host: string, basePath: string) {
   return new Promise<number | undefined>((resolve) => {
-    const request = get({ hostname: "127.0.0.1", port, path: "/en/login", headers: { host } }, (response) => {
+    const request = get({ hostname: "127.0.0.1", port, path: `${basePath}/en/login`, headers: { host } }, (response) => {
       response.resume();
       resolve(response.statusCode);
     });
@@ -44,12 +45,16 @@ function probeConsole(port: number, host: string) {
 
 export const test = base.extend<{
   localOAuthPreview: boolean;
+  consoleAuthMode: "legacy" | "invite" | "local";
   connector: { consoleURL: string; gatewayURL: string; token: string;
     activity: () => Promise<{ providerCalls: number; requests: number; jobs: number; storageChecks: number }>;
+    seedTeam: (ownerEmail: string) => Promise<{ workspace: string; project: string; otherProject: string }>;
+    mail: () => Promise<{ to: string; text: string }[]>;
     seedUsage: () => Promise<{ projectId: string; unconfirmedId: string; notSentId: string; otherId: string }> };
 }>({
   localOAuthPreview: [true, { option: true }],
-  connector: async ({ localOAuthPreview }, use) => {
+  consoleAuthMode: ["legacy", { option: true }],
+  connector: async ({ localOAuthPreview, consoleAuthMode }, use, testInfo) => {
     assert.ok(database, "Set TEST_DATABASE_URL to a PostgreSQL test database");
     const schema = `test_console_browser_${randomBytes(8).toString("hex")}`;
     const admin = new pg.Pool({ connectionString: database, connectionTimeoutMillis: 3000 });
@@ -86,12 +91,17 @@ export const test = base.extend<{
       const gatewayURL = `${await gateway.listen({ host: "127.0.0.1", port: 0 })}/v1`;
       const port = await freePort();
       const host = `connector.localhost:${port}`;
-      const consoleURL = `http://${host}`;
+      const basePath = process.env.CONNECTOR_CONSOLE_BASE_PATH ?? "";
+      const consoleURL = `http://${host}${basePath}`;
+      const mailbox = testInfo.outputPath("console-mail.jsonl");
       const bin = createRequire(import.meta.url).resolve("next/dist/bin/next");
       const child = spawn(process.execPath, [bin, "start", "--hostname", "127.0.0.1", "--port", String(port)], {
         cwd: new URL("../", import.meta.url),
         env: {
           ...process.env, ADMIN_DATABASE_URL: isolated.href, ADMIN_PORT: String(port),
+          ADMIN_ORIGIN: "", ADMIN_ACCESS_PROXY_SECRET: "", ADMIN_AUTH_MODE: consoleAuthMode,
+          ADMIN_AUTH_SECRET: randomBytes(32).toString("hex"), ADMIN_MAIL_FROM: "auth@example.test",
+          ADMIN_RESEND_API_KEY: "fixture", ADMIN_MAIL_SMTP_URL: "", TEST_CONSOLE_MAILBOX: mailbox,
           ADMIN_BIND: localOAuthPreview ? "127.0.0.1" : "0.0.0.0",
           ADMIN_GATEWAY_PORT: new URL(gatewayURL).port, CONNECTOR_ADMIN_TOKEN: token,
           CONNECTOR_ADMIN_COMPANY_KEY: encryptionKey.toString("hex"), BYOK_VAULT_URL: "", BYOK_VAULT_WRAP_TOKEN: "",
@@ -118,17 +128,34 @@ export const test = base.extend<{
       // Use an explicit Host header for Node readiness; Chromium resolves *.localhost itself.
       let status: number | undefined;
       for (let attempt = 0; attempt < 30 && !stopped; attempt++) {
-        status = await probeConsole(port, host);
-        if (status === 200) break;
+        status = await probeConsole(port, host, basePath);
+        if (status === (consoleAuthMode === "local" ? 307 : 200)) break;
         await delay(100);
       }
-      assert.ok(status === 200 && !stopped, `Next.js test console did not start (HTTP ${status ?? "unavailable"}):\n${output}`);
+      assert.ok(status === (consoleAuthMode === "local" ? 307 : 200) && !stopped,
+        `Next.js test console did not start (HTTP ${status ?? "unavailable"}):\n${output}`);
       await use({
         consoleURL, gatewayURL, token, activity: async () => {
           const { rows: [counts] } = await pool.query<{ requests: number; jobs: number }>(`
             SELECT (SELECT count(*)::int FROM requests) AS requests, (SELECT count(*)::int FROM media_jobs) AS jobs
           `);
           return { providerCalls, storageChecks, ...counts };
+        },
+        mail: async () => {
+          const content = await readFile(mailbox, "utf8").catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return "";
+            throw error;
+          });
+          return content.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+        },
+        seedTeam: async (ownerEmail) => {
+          const workspace = randomUUID(), project = randomUUID(), otherWorkspace = randomUUID(), otherProject = randomUUID();
+          await pool.query("INSERT INTO workspaces (id,monthly_budget_microusd) VALUES ($1,20000000),($2,50000000)", [workspace, otherWorkspace]);
+          await pool.query(`INSERT INTO projects (id,workspace_id,monthly_budget_microusd,name)
+            VALUES ($1,$2,10000000,'Team project'),($3,$4,10000000,'Unrelated project')`,
+          [project, workspace, otherProject, otherWorkspace]);
+          await pool.query("INSERT INTO console_workspace_invitations (workspace_id,email,role) VALUES ($1,$2,'owner')", [workspace, ownerEmail]);
+          return { workspace, project, otherProject };
         },
         seedUsage: async () => {
           const config = { encryptionKey, providerKey, providerModel: model, alias: "chat/primary", priceVersion: "fixture-v1",

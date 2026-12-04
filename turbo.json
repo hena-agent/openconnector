@@ -30,7 +30,7 @@
       "dependsOn": ["^build"],
       "cache": false,
       "persistent": true,
-      "passThroughEnv": ["ADMIN_DATABASE_URL", "DATABASE_URL", "CONNECTOR_ADMIN_TOKEN", "ADMIN_PORT", "ADMIN_GATEWAY_PORT", "CONNECTOR_ADMIN_COMPANY_KEY", "BYOK_VAULT_URL", "BYOK_VAULT_WRAP_TOKEN"]
+      "passThroughEnv": ["ADMIN_*", "DATABASE_URL", "CONNECTOR_ADMIN_TOKEN", "CONNECTOR_ADMIN_COMPANY_KEY", "BYOK_VAULT_URL", "BYOK_VAULT_WRAP_TOKEN"]
     }
   }
 }

@@ -7,6 +7,7 @@ import { encryptionKey } from "@connector/api/console-crypto";
 import { workerVaultWriter } from "@connector/api/console-vault";
 import { gatewayApiBase, makeEnvironmentCheck } from "@connector/api/console-environment";
 import type { Locale } from "./locale";
+import { consoleAuth } from "./auth";
 
 const state = globalThis as typeof globalThis & {
   connectorConsolePool?: pg.Pool;
@@ -18,6 +19,18 @@ const failures = state.connectorConsoleFailures ??= [];
 const cookie = "__Host-connector_console";
 const digest = (text: string) => createHash("sha256").update(text).digest();
 export const validId = (value: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+export const inviteMode = () => process.env.ADMIN_AUTH_MODE === "invite";
+export const localMode = () => process.env.ADMIN_AUTH_MODE === "local";
+
+async function localRequest() {
+  if (!localMode() || process.env.ADMIN_BIND !== "127.0.0.1" || process.env.ADMIN_ORIGIN) return false;
+  const request = await headers();
+  const port = process.env.ADMIN_PORT || "3040";
+  const hosts = [`connector.localhost:${port}`, `127.0.0.1:${port}`];
+  const host = request.get("host");
+  const forwarded = request.get("x-forwarded-host");
+  return host !== null && hosts.includes(host) && (!forwarded || forwarded === host);
+}
 
 export function db() {
   if (!state.connectorConsolePool) {
@@ -43,11 +56,15 @@ async function sessionId() {
   const value = (await cookies()).get(cookie)?.value ?? "";
   return /^[A-Za-z0-9_-]{43}$/.test(value) ? digest(value).toString("hex") : null;
 }
-export const sessionIsActive = (id: string) => (sessions.get(id) ?? 0) > Date.now();
-export const accessOnly = () => Boolean(process.env.ADMIN_ACCESS_PROXY_SECRET && !process.env.CONNECTOR_ADMIN_TOKEN);
+export const sessionIsActive = (id: string) => id === "local" ? localRequest() : (sessions.get(id) ?? 0) > Date.now();
+export const accessOnly = () => !inviteMode() && !localMode() &&
+  Boolean(process.env.ADMIN_ACCESS_PROXY_SECRET && !process.env.CONNECTOR_ADMIN_TOKEN);
+export const userSession = async () => inviteMode() ? consoleAuth(db()).api.getSession({ headers: await headers() }) : null;
 export async function activeSessionId() {
+  if (localMode()) return await localRequest() ? "local" : null;
+  if (inviteMode()) return null;
   const id = await sessionId();
-  return id && sessionIsActive(id) ? id : null;
+  return id && await sessionIsActive(id) ? id : null;
 }
 export async function adminKey() {
   const id = await activeSessionId();
@@ -56,10 +73,13 @@ export async function adminKey() {
   return null;
 }
 export async function adminKeyActive(key: string) {
+  if (inviteMode()) return false;
   if (key === "access") return accessOnly() && await authenticated();
   return sessionIsActive(key);
 }
 export async function authenticated() {
+  if (inviteMode()) return Boolean((await userSession())?.user.emailVerified);
+  if (localMode()) return localRequest();
   if (accessOnly()) {
     const assertion = (await headers()).get("x-connector-admin-access");
     return assertion !== null && timingSafeEqual(digest(assertion), digest(process.env.ADMIN_ACCESS_PROXY_SECRET!));
@@ -72,15 +92,20 @@ export async function authenticated() {
 }
 export async function requireSession(locale: Locale) {
   if (await authenticated()) return;
-  if (accessOnly()) notFound();
+  if (accessOnly() || localMode()) notFound();
   redirect(`/${locale}/login`);
 }
 export async function endSession() {
+  if (inviteMode()) {
+    await consoleAuth(db()).api.signOut({ headers: await headers() });
+    return;
+  }
   const id = await sessionId();
   if (id) sessions.delete(id);
   (await cookies()).set(cookie, "", { httpOnly: true, secure: true, sameSite: "strict", path: "/", maxAge: 0 });
 }
 export async function signIn(token: string) {
+  if (inviteMode() || localMode() || accessOnly()) return "credentials";
   const now = Date.now();
   while (failures[0] !== undefined && failures[0] <= now - 60_000) failures.shift();
   if (failures.length >= 10) return "rate";
@@ -99,4 +124,31 @@ export async function signIn(token: string) {
   sessions.set(digest(value).toString("hex"), now + 1_800_000);
   (await cookies()).set(cookie, value, { httpOnly: true, secure: true, sameSite: "strict", path: "/", maxAge: 1800 });
   return null;
+}
+
+export type WorkspaceRole = "owner" | "admin" | "viewer";
+export type ConsolePermission = "read" | "write" | "owner" | "operator";
+export type ConsoleScope = { workspace: string } | { project: string };
+
+export async function workspaceRoles(userId: string) {
+  const result = await db().query<{ workspace_id: string; role: WorkspaceRole }>(
+    "SELECT workspace_id,role FROM console_workspace_members WHERE user_id=$1", [userId]);
+  return new Map(result.rows.map(row => [row.workspace_id, row.role]));
+}
+
+async function hasScope(scope: ConsoleScope, permission: ConsolePermission) {
+  if (permission === "operator") return false;
+  const session = await userSession();
+  if (!session?.user.emailVerified) return false;
+  const { rows: [member] } = "workspace" in scope
+    ? await db().query<{ role: WorkspaceRole }>("SELECT role FROM console_workspace_members WHERE user_id=$1 AND workspace_id=$2", [session.user.id, scope.workspace])
+    : await db().query<{ role: WorkspaceRole }>(`SELECT m.role FROM console_workspace_members m
+        JOIN projects p ON p.workspace_id=m.workspace_id WHERE m.user_id=$1 AND p.id=$2`, [session.user.id, scope.project]);
+  return Boolean(member && (permission === "read" || member.role === "owner" ||
+    (permission === "write" && member.role === "admin")));
+}
+
+export async function requireScope(locale: Locale, scope: ConsoleScope, permission: ConsolePermission) {
+  await requireSession(locale);
+  if (inviteMode() && !await hasScope(scope, permission)) notFound();
 }

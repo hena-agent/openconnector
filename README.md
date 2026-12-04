@@ -12,11 +12,25 @@ Disco 프로젝트 `openconnector`의 `web` 서비스가 `connector.bvlt.run`에
 - Vercel AI SDK 가이드: `https://connector.bvlt.run/docs/ai-sdk`
 - API 문서: `https://connector.bvlt.run/api/openapi.json`
 
-콘솔을 열려면 Cloudflare Access에서 `connector.bvlt.run/console`과 하위 경로를 보호하고, `hena.dev` 및 `ambivalent.dev` 이메일 도메인을 허용합니다. 기존 배포를 전환할 때는 배포 전에 같은 Access 앱에 `/console`과 하위 경로를 추가해 기존 AUD를 유지하세요. Disco의 `openconnector` 프로젝트에는 `ADMIN_ORIGIN=https://connector.bvlt.run`, `ADMIN_ACCESS_ISSUER`(예: `https://팀이름.cloudflareaccess.com`), `ADMIN_ACCESS_AUDIENCE`(Access 앱의 AUD), `ADMIN_DATABASE_URL`을 설정합니다. Access 설정이 없으면 콘솔 경로는 열리지 않습니다. 원격 콘솔에서 연결한 ChatGPT 플랜 모델을 API에서도 사용하려면 `CONNECTOR_CHATGPT_HOSTED=1`을 설정합니다. 기기 코드 로그인은 별도 클라이언트 ID 없이 Codex device public client를 사용합니다.
+기존 운영자 전용 콘솔(`ADMIN_AUTH_MODE=legacy`, 기본값)을 열려면 Cloudflare Access에서 `connector.bvlt.run/console`과 하위 경로를 보호하고, `hena.dev` 및 `ambivalent.dev` 이메일 도메인을 허용합니다. 기존 배포를 전환할 때는 배포 전에 같은 Access 앱에 `/console`과 하위 경로를 추가해 기존 AUD를 유지하세요. Disco의 `openconnector` 프로젝트에는 `ADMIN_ORIGIN=https://connector.bvlt.run`, `ADMIN_ACCESS_ISSUER`(예: `https://팀이름.cloudflareaccess.com`), `ADMIN_ACCESS_AUDIENCE`(Access 앱의 AUD), `ADMIN_DATABASE_URL`을 설정합니다. 이 모드에서 Access 설정이 없으면 콘솔 경로는 열리지 않습니다. 원격 콘솔에서 연결한 ChatGPT 플랜 모델을 API에서도 사용하려면 `CONNECTOR_CHATGPT_HOSTED=1`을 설정합니다. 기기 코드 로그인은 별도 클라이언트 ID 없이 Codex device public client를 사용합니다.
 
 공개 랜딩과 문서는 Disco 웹 프록시에서 제공하며 로컬 API나 별도 로컬 콘솔에는 포함되지 않습니다. 기존 `/admin` 북마크는 같은 하위 경로의 `/console`로 이동합니다.
 
-Disco에서 `CONNECTOR_ADMIN_TOKEN`은 선택 사항입니다. 설정하면 Access 인증 후 토큰 입력 화면이 표시되고, 비워두면 Access 인증만으로 콘솔에 들어갑니다. 로컬 콘솔에는 기존대로 토큰이 필요합니다. 공급자 연결을 콘솔에서 저장할 경우 `CONNECTOR_ADMIN_COMPANY_KEY`는 API의 암호화 키와 일치해야 합니다.
+Disco의 legacy 모드에서 `CONNECTOR_ADMIN_TOKEN`은 선택 사항입니다. 설정하면 Access 인증 후 토큰 입력 화면이 표시되고, 비워두면 Access 인증만으로 콘솔에 들어갑니다. 공급자 연결을 콘솔에서 저장할 경우 `CONNECTOR_ADMIN_COMPANY_KEY`는 API의 암호화 키와 일치해야 합니다.
+
+### 초대 전용 콘솔
+
+1. `pnpm db:migrate`로 인증 테이블을 만든 뒤 `ADMIN_AUTH_MODE=invite`, `ADMIN_ORIGIN`(HTTPS, `/console` 제외), `ADMIN_DATABASE_URL`, `ADMIN_AUTH_SECRET`(`openssl rand -hex 32`), `ADMIN_MAIL_FROM`, `ADMIN_RESEND_API_KEY`를 설정합니다. Resend에서 발신 도메인을 인증하고 로그인 링크의 클릭 추적은 끄세요. Disco에서 외부 사용자를 초대할 때는 Cloudflare Access는 기존 운영자 전용 호스트에서 사용하고, 초대 전용 호스트의 `/console` 및 하위 경로에는 적용하지 않습니다.
+2. DB 운영자 권한으로 기존 워크스페이스의 첫 소유자 초대를 등록합니다. 해당 주소로 콘솔에서 로그인 링크를 직접 요청한 뒤 로그인하여 초대를 수락하세요.
+
+   ```sql
+   INSERT INTO console_workspace_invitations (workspace_id, email, role)
+   VALUES ('<기존 워크스페이스 UUID>', lower('<소유자 이메일>'), 'owner');
+   ```
+
+3. 소유자는 **워크스페이스 → 팀원 관리**에서 관리자나 조회 전용 팀원을 초대할 수 있습니다. 관리자는 프로젝트와 프로젝트 API 키를 관리하고, 소유자는 프로젝트 예산도 설정할 수 있습니다. 공급자 연결·모델 단가·워크스페이스 예산은 운영자 전용 콘솔에서 관리합니다. 멤버 제거는 콘솔 권한을 철회합니다. 팀원이 보관한 프로젝트 API 키는 필요하면 별도로 폐기하세요.
+
+로컬에서 초대를 시험할 때는 `pnpm dev:console`을 사용하고, `ADMIN_MAIL_SMTP_URL=smtp://127.0.0.1:1025`로 Mailpit에 연결합니다. SMTP 설정이 있으면 Resend보다 우선합니다.
 
 ## 로컬 실행
 
@@ -38,7 +52,9 @@ pnpm dev
 초기 설정 이후에는 루트에서 `pnpm dev`만 실행하면 Turbo가 API·미디어 워커·콘솔을 함께 띄웁니다. PostgreSQL과 스토리지는 Docker Compose에서 실행합니다. `pnpm dev:all`은 같은 명령의 별칭입니다.
 
 - API: `http://127.0.0.1:3000` · [OpenAPI 명세](http://127.0.0.1:3000/openapi.json)
-- 콘솔: `http://connector.localhost:3040` · `.env.admin`의 `CONNECTOR_ADMIN_TOKEN`으로 로그인
+- 콘솔: `http://connector.localhost:3040` · 기본값은 `.env.admin`의 `CONNECTOR_ADMIN_TOKEN`으로 로그인
+
+단일 운영자 셀프호스트에서 로그인 없이 쓰려면 `.env.admin`에 `ADMIN_AUTH_MODE=local`을 설정하세요. 콘솔은 기본값인 `127.0.0.1`에 직접 바인딩해야 하며 공개 리버스 프록시에는 연결하지 않습니다.
 
 콘솔과 API는 공급자 키 없이 켜집니다. **기본 워크스페이스 만들기 → 공급자 및 모델에서 회사 키와 모델 등록 → 프로젝트 추가 → 프로젝트 API 키 발급** 순서로 설정합니다. 같은 워크스페이스의 프로젝트가 모델과 기본값을 공유하며, API 키·예산·사용량은 프로젝트별로 관리합니다. 기존 프로젝트의 모델과 호출 ID는 그대로 작동합니다. 기존 프로젝트 전용 모델을 다른 프로젝트에도 제공하려면 **프로젝트 전용 설정 → 워크스페이스에 추가**를 선택하세요. 저장된 연결을 그대로 사용합니다. 상단에서 한국어·영어를 전환하고, 환경 설정에서 API 주소와 서비스 상태를 확인할 수 있습니다. **이 로컬 경로에는 KMS·Cloudflare·BYOK 설정이 필요하지 않습니다.**
 
@@ -118,7 +134,7 @@ pnpm dev:console
 
 Next.js App Router 콘솔은 `apps/console`에 있습니다. `/ko`와 `/en`은 같은 기능을 제공합니다. `pnpm --filter @connector/console start`로 빌드된 콘솔을 실행할 때 공급자 연결 정보를 저장하려면 콘솔의 `CONNECTOR_ADMIN_COMPANY_KEY`를 런타임 `CONNECTOR_ENCRYPTION_KEY`와 일치하도록 설정합니다. 분리된 DB 역할을 사용할 때는 기존 역할 스크립트에 이어 [`ops/postgres-console-setup.sql`](ops/postgres-console-setup.sql), [`ops/postgres-provider-connections.sql`](ops/postgres-provider-connections.sql), [`ops/postgres-workload-identity.sql`](ops/postgres-workload-identity.sql)을 적용하세요.
 
-**BYOK는 기본적으로 꺼져 있습니다.** 필요할 때만 [Cloudflare Workers Free 설정](docs/byok-security.md#선택-사항-cloudflare-workers-free)을 따라 활성화하세요. Worker에는 공급자 키를 보내지 않고, 콘솔과 API·워커의 토큰을 분리합니다. 회사 키와 관리 콘솔에는 Cloudflare 계정이 필요하지 않습니다. 콘솔을 공개 인터넷에 노출하지 마세요.
+**BYOK는 기본적으로 꺼져 있습니다.** 필요할 때만 [Cloudflare Workers Free 설정](docs/byok-security.md#선택-사항-cloudflare-workers-free)을 따라 활성화하세요. Worker에는 공급자 키를 보내지 않고, 콘솔과 API·워커의 토큰을 분리합니다. 회사 키와 관리 콘솔에는 Cloudflare 계정이 필요하지 않습니다.
 
 ## 첫 호출
 

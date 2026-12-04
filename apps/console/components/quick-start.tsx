@@ -41,8 +41,8 @@ function command(base: string, path: string, route: ConsoleRoute, locale: Locale
   return lines.join(" \\\n");
 }
 
-export function QuickStart({ locale, project, routes, apiBase, byok }: {
-  locale: Locale; project: string; routes: ConsoleRoute[]; apiBase?: string; byok: boolean;
+export function QuickStart({ locale, project, routes, apiBase, byok, managed = false }: {
+  locale: Locale; project: string; routes: ConsoleRoute[]; apiBase?: string; byok: boolean; managed?: boolean;
 }) {
   const t = words(locale);
   const baseLabel = t("API 주소", "API base URL");
@@ -61,9 +61,10 @@ export function QuickStart({ locale, project, routes, apiBase, byok }: {
           (capability === "chat" ? routes.find((model) => model.provider === "openai-chatgpt" && !model.disabled_at) : undefined);
         if (!route || route.disabled_at || (route.byok_connection_id && !byok) || (capability === "speech" && !route.voice_alias)) {
           return <div className="example-unavailable" key={capability}><strong>{label}</strong>
-            <Link href={`${url(locale, "providers", project)}?type=${capability}`}>
-              {route ? t("기본 모델 연결 확인", "Check default model connection") : t("기본 모델 설정", "Set up a default model")}
-            </Link>
+             {managed ? <span>{t("운영자에게 기본 모델 설정을 요청하세요.", "Ask the operator to configure the default model.")}</span>
+               : <Link href={`${url(locale, "providers", project)}?type=${capability}`}>
+               {route ? t("기본 모델 연결 확인", "Check default model connection") : t("기본 모델 설정", "Set up a default model")}
+             </Link>}
           </div>;
         }
         const snippet = command(apiBase, path, route, locale);
@@ -77,8 +78,9 @@ export function QuickStart({ locale, project, routes, apiBase, byok }: {
           <pre className="example-command"><code>{snippet}</code></pre>
         </details>;
       })}
-    </> : <p className="help"><Link href={url(locale, "settings", project)}>
-      {t("환경 설정에서 게이트웨이 주소를 확인하세요.", "Check the gateway address in Environment.")}
-    </Link></p>}
+     </> : <p className="help">{managed ? t("운영자에게 게이트웨이 주소를 문의하세요.", "Ask the operator for the gateway address.")
+       : <Link href={url(locale, "settings", project)}>
+       {t("환경 설정에서 게이트웨이 주소를 확인하세요.", "Check the gateway address in Environment.")}
+     </Link>}</p>}
   </section>;
 }
