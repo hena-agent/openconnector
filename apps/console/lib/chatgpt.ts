@@ -2,7 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { authorization, clientIdPattern, deviceClientId, exchangeChatgptCode, exchangeDeviceCode, pollDeviceCode, requestDeviceCode } from "@connector/api/chatgpt-auth";
 import { chatgptHost, chatgptRegistration, chatgptWorkspaceRegistration, saveChatgptConnection, saveWorkspaceChatgptConnection } from "@connector/api/chatgpt-connections";
-import { adminKeyActive, companyKey, db, sessionIsActive } from "./server";
+import { adminKeyActive, companyKey, db, inviteMode, sessionIsActive } from "./server";
 import { url, workspaceConnectionsUrl, type Locale } from "./locale";
 import { localAdminOrigin, localCallbackHost, localOAuthPreview } from "./origin";
 
@@ -33,7 +33,7 @@ export type DevicePoll =
 
 export async function startChatgpt(project: string, locale: Locale, adminSession: string, connection: string | undefined, name: string) {
   const key = companyKey();
-  if (!localOAuthPreview() || !key || !sessionIsActive(adminSession) ||
+  if (!localOAuthPreview() || !key || !await sessionIsActive(adminSession) ||
       !(await db().query("SELECT 1 FROM projects WHERE id=$1", [project])).rowCount) throw new Error("ChatGPT connection unavailable");
   const hostId = await chatgptHost(db());
   const previous = connection ? { ...await chatgptRegistration(db(), key, project, connection), id: connection } : undefined;
@@ -55,7 +55,7 @@ export async function finishChatgpt(params: URLSearchParams) {
   const attempt = attempts.get(state);
   if (!attempt) return null;
   attempts.delete(state);
-  if (attempt.expiresAt <= Date.now() || !sessionIsActive(attempt.adminSession)) return null;
+  if (attempt.expiresAt <= Date.now() || !await sessionIsActive(attempt.adminSession)) return null;
   const { project, locale } = attempt;
   const code = params.get("code");
   const clientId = params.get("client_id") ?? attempt.previous?.clientId;
@@ -67,7 +67,7 @@ export async function finishChatgpt(params: URLSearchParams) {
     const key = companyKey();
     if (!key) throw new Error();
     const session = await exchangeChatgptCode({ ...attempt, code, clientId });
-    if (!sessionIsActive(attempt.adminSession)) return null;
+    if (!await sessionIsActive(attempt.adminSession)) return null;
     const id = await saveChatgptConnection(db(), key, project, attempt.name, session, attempt.previous);
     return { project, locale, connection: id };
   } catch {
@@ -80,7 +80,7 @@ async function startDevice(scope: DeviceScope, locale: Locale, adminSession: str
   let stage = "config";
   try {
     const key = companyKey();
-    if (!key || !(await adminKeyActive(adminSession))) throw new DeviceLoginUnavailable();
+    if (inviteMode() || !key || !(await adminKeyActive(adminSession))) throw new DeviceLoginUnavailable();
     stage = "scope";
     const exists = "project" in scope
       ? await db().query("SELECT 1 FROM projects WHERE id=$1", [scope.project])
@@ -128,7 +128,7 @@ export const startWorkspaceChatgptDevice = (workspace: string, locale: Locale, a
   startDevice({ workspace }, locale, adminSession, connection, name);
 
 export async function pollChatgptDevice(id: string): Promise<DevicePoll> {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(id)) return { status: "expired" };
+  if (inviteMode() || !/^[A-Za-z0-9_-]{43}$/.test(id)) return { status: "expired" };
   const attempt = deviceAttempts.get(id);
   if (!attempt) return { status: "expired" };
   if (attempt.expiresAt <= Date.now() || !(await adminKeyActive(attempt.adminSession))) {

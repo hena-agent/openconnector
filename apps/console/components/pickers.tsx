@@ -107,12 +107,14 @@ export function ProjectSwitcher({ locale, options, selected, allHref }: {
   </Menu.Root>;
 }
 
-export function WorkspacePicker({ locale, workspaces, workspace }: { locale: Locale; workspaces: string[]; workspace?: string }) {
+export function WorkspacePicker({ locale, workspaces, workspace, allowNew = true }: {
+  locale: Locale; workspaces: string[]; workspace?: string; allowNew?: boolean;
+}) {
   const t = words(locale);
   return <PickerSelect key={workspace ?? workspaces[0]} label={t("워크스페이스", "Workspace")} name="workspace" value={workspace ?? workspaces[0] ?? "new"} badge="workspace">
     {workspaces.map((workspace) => <PickerOption key={workspace} value={workspace} label={workspace.slice(0, 8)} icon="workspace" />)}
-    {workspaces.length > 0 && <Select.Separator className="picker-separator" />}
-    <PickerOption value="new" label={t("새 워크스페이스", "New workspace")} icon="plus" />
+    {allowNew && workspaces.length > 0 && <Select.Separator className="picker-separator" />}
+    {allowNew && <PickerOption value="new" label={t("새 워크스페이스", "New workspace")} icon="plus" />}
   </PickerSelect>;
 }
 
