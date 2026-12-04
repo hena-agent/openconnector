@@ -25,10 +25,10 @@ export function dollars(value: string | bigint, display = true) {
 }
 export { providerCatalog as providers } from "@connector/api/provider-catalog";
 
-export const capabilities = ["chat", "image", "speech"] as const;
+export const capabilities = ["chat", "image", "speech", "decision"] as const;
 export type Capability = typeof capabilities[number];
 export const isCapability = (value: string): value is Capability => capabilities.some((capability) => capability === value);
 export function capabilityLabels(locale: Locale): Record<Capability, string> {
   const t = words(locale);
-  return { chat: t("텍스트", "Text"), image: t("이미지", "Image"), speech: t("음성", "Speech") };
+  return { chat: t("텍스트", "Text"), image: t("이미지", "Image"), speech: t("음성", "Speech"), decision: t("판단", "Decisions") };
 }

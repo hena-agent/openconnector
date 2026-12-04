@@ -6,9 +6,10 @@ import { RowMenuItem } from "./row-menu";
 import { changeWorkspaceModel, update } from "../lib/actions";
 import { words, type Locale } from "../lib/locale";
 import { useDialogs } from "./dialogs";
+import type { Capability } from "../lib/locale";
 
-export function DeleteModel({ locale, scope, id, provider, model, isDefault }: {
-  locale: Locale; scope: { project: string } | { workspace: string }; id: string; provider: string; model: string; isDefault: boolean;
+export function DeleteModel({ locale, scope, id, provider, capability, model, isDefault }: {
+  locale: Locale; scope: { project: string } | { workspace: string }; id: string; provider: string; capability: Capability; model: string; isDefault: boolean;
 }) {
   const t = words(locale);
   const { confirm } = useDialogs();
@@ -35,6 +36,7 @@ export function DeleteModel({ locale, scope, id, provider, model, isDefault }: {
       const data = new FormData();
       data.set("model_id", id);
       data.set("provider", provider);
+      data.set("capability", capability);
       data.set("is_default", isDefault ? "yes" : "no");
       startTransition(() => action(data));
     }

@@ -10,9 +10,9 @@ import {
   SharedCompanyConnection, StaleConnection, updateBudget, VaultUnavailable, type CompanyModelForm,
 } from "@connector/api/console-store";
 import { usdMicros } from "@connector/api/money";
-import { isProviderId, providerCatalog, validModelRouting, validProviderApiKey, type AuthMode } from "@connector/api/provider-catalog";
+import { decisionModels, isDecisionProvider, isProviderId, providerCatalog, supportsCapability, validModelRouting, validProviderApiKey, type AuthMode, type ProviderId } from "@connector/api/provider-catalog";
 import { verifyProviderApiKey } from "@connector/api/verify-api-key";
-import { isLocale, url, workspaceConnectionsUrl, type Locale, type Section } from "./locale";
+import { isCapability, isLocale, url, workspaceConnectionsUrl, type Locale, type Section } from "./locale";
 import { activeSessionId, adminKey, companyKey, db, endSession, requireSession, signIn, validId, vault } from "./server";
 import { DeviceLoginUnavailable, pollChatgptDevice, startChatgpt, startChatgptDevice, startWorkspaceChatgptDevice } from "./chatgpt";
 import { disconnectChatgpt, disconnectWorkspaceChatgpt } from "@connector/api/chatgpt-connections";
@@ -39,6 +39,11 @@ function provider(value: string) {
   if (!isProviderId(value)) throw new Invalid();
   return value;
 }
+function providerTab(kind: ProviderId, form: FormData) {
+  const tab = form.get("capability");
+  return typeof tab === "string" && isCapability(tab) && supportsCapability(kind, tab)
+    ? tab : providerCatalog[kind].capability;
+}
 function connectionName(label: string, form: FormData) {
   const value = form.has("name") ? field(form, "name") : "";
   return value ? name(value) : `${label} · ${randomUUID().slice(0, 8)}`;
@@ -56,11 +61,15 @@ function modelForm(form: FormData): CompanyModelForm {
   const descriptor = providerCatalog[provider(field(form, "provider"))];
   const model = field(form, "model");
   const modelId = field(form, "model_id");
-  const routingTarget = descriptor.routingTarget ? field(form, "routing_target") : undefined;
-  if (!validModelRouting(descriptor.id, model, routingTarget)) throw new Invalid();
   const common = { model, modelId: modelId ? id(modelId) : null, providerKey: null,
     connectionId: id(field(form, "connection_id")),
     priceVersion: name(field(form, "price_version")) };
+  if (providerTab(descriptor.id, form) === "decision" && isDecisionProvider(descriptor.id)) {
+    if (model !== decisionModels[descriptor.id].model) throw new Invalid();
+    return { ...common, capability: "decision", provider: descriptor.id, alias: field(form, "alias"), inputRate: amount(field(form, "input_rate")) };
+  }
+  const routingTarget = descriptor.routingTarget ? field(form, "routing_target") : undefined;
+  if (!validModelRouting(descriptor.id, model, routingTarget)) throw new Invalid();
   if (descriptor.capability === "chat") {
     if (descriptor.id === "openai-chatgpt") return { ...common, provider: descriptor.id,
       priceVersion: "chatgpt-plan", contextLimit: 1, outputLimit: 1, inputRate: 0n, outputRate: 0n, cachedInputRate: null };
@@ -76,6 +85,7 @@ function modelForm(form: FormData): CompanyModelForm {
   if (!new RegExp(`^${descriptor.prefix}/[a-z0-9][a-z0-9._-]{0,90}$`).test(alias)) throw new Invalid();
   const unitRate = amount(field(form, "unit_rate"));
   if (descriptor.capability === "image") return { ...common, alias, provider: descriptor.id, unitRate };
+  if (descriptor.capability !== "speech") throw new Invalid();
   const voiceId = field(form, "voice_id");
   const voiceAlias = field(form, "voice_alias");
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(voiceId) || !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(voiceAlias)) throw new Invalid();
@@ -272,7 +282,7 @@ export async function update(locale: Locale, project: string, mutation: Mutation
   const scope = destinations[mutation] === "providers" && selected === "openai-chatgpt"
     ? `type=chat&provider=openai&auth=chatgpt&${typeof planConnection === "string" && validId(planConnection) ? `connection=${planConnection}&` : ""}`
     : destinations[mutation] === "providers" && typeof selected === "string" && isProviderId(selected)
-    ? `type=${providerCatalog[selected].capability}&provider=${selected}&` : "";
+    ? `type=${providerTab(selected, form)}&provider=${selected}&` : "";
   redirect(`${target}?${scope}${errorCode ? `error=${errorCode}` : mutation === "delete-model" ? "notice=model-deleted" : "notice=saved"}`);
 }
 
@@ -296,7 +306,7 @@ export async function saveConnection(locale: Locale, project: string, selected: 
     }
   } catch (error) { errorCode = reason(error); }
   if (!errorCode) revalidatePath(target);
-  const outcome = new URLSearchParams({ type: providerCatalog[kind].capability, provider: kind });
+  const outcome = new URLSearchParams({ type: providerTab(kind, form), provider: kind });
   if (errorCode) outcome.set("error", errorCode);
   else {
     outcome.set("notice", rotates ? "connection-rotated" : "connection-created");
@@ -312,7 +322,7 @@ export async function editWorkspaceConnection(locale: Locale, workspace: string,
   const kind = provider(selected);
   const target = project ? url(locale, "providers", id(project)) : workspaceConnectionsUrl(locale, w);
   const outcome = new URLSearchParams({ provider: kind });
-  if (project) outcome.set("type", providerCatalog[kind].capability);
+  outcome.set("type", providerTab(kind, form));
   try {
     if (kind === "openai-chatgpt") throw new Invalid();
     if (operation === "rename") {
@@ -337,11 +347,11 @@ export async function changeWorkspaceModel(locale: Locale, workspace: string, op
   const w = id(workspace);
   const kind = provider(field(form, "provider"));
   const target = workspaceConnectionsUrl(locale, w);
-  const outcome = new URLSearchParams({ type: providerCatalog[kind].capability, provider: kind });
+  const outcome = new URLSearchParams({ type: providerTab(kind, form), provider: kind });
   try {
     if (operation === "save") {
       const model = modelForm(form);
-      const alias = providerCatalog[kind].capability === "chat" && form.has("alias") ? field(form, "alias") : undefined;
+      const alias = providerTab(kind, form) === "chat" && form.has("alias") ? field(form, "alias") : undefined;
       if (alias && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(alias)) throw new Invalid();
       await saveWorkspaceModel(db(), w, alias ? { ...model, alias } : model);
     }
@@ -361,7 +371,7 @@ export async function useProjectModelInWorkspace(locale: Locale, project: string
   await requireSession(localeOf(locale));
   const p = id(project);
   const kind = provider(field(form, "provider"));
-  const outcome = new URLSearchParams({ type: providerCatalog[kind].capability, provider: kind });
+  const outcome = new URLSearchParams({ type: providerTab(kind, form), provider: kind });
   try {
     await publishWorkspaceModel(db(), p, id(field(form, "model_id")));
     revalidatePath(`/${locale}`, "layout");
@@ -375,7 +385,7 @@ export async function shareConnection(locale: Locale, project: string, selected:
   const p = id(project);
   const kind = provider(selected);
   const target = url(locale, "providers", p);
-  const outcome = new URLSearchParams({ type: providerCatalog[kind].capability, provider: kind });
+  const outcome = new URLSearchParams({ type: providerTab(kind, form), provider: kind });
   try {
     await shareCompanyConnection(db(), p, kind, id(field(form, "connection_id")));
     revalidatePath(`/${locale}`, "layout");

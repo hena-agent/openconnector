@@ -7,6 +7,7 @@ const examples = [
   { capability: "chat", ko: "텍스트 스트리밍", en: "Text streaming", path: "/chat/completions" },
   { capability: "image", ko: "이미지 생성", en: "Image generation", path: "/images/generations" },
   { capability: "speech", ko: "음성 생성", en: "Speech generation", path: "/audio/speech" },
+  { capability: "decision", ko: "판단", en: "Decisions", path: "/decisions" },
 ] as const;
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -24,7 +25,10 @@ function command(base: string, path: string, route: ConsoleRoute, locale: Locale
         stream: true, max_completion_tokens: Math.min(32, route.output_limit ?? 32) }
       : route.capability === "image"
         ? { model, prompt: t("흰 배경의 파란 정사각형", "A blue square on a white background"), response_format: "url" }
-        : { model, voice: route.voice_alias, input: t("안녕하세요.", "Hello.").slice(0, route.max_text_length ?? undefined) };
+         : route.capability === "decision"
+           ? { model, state: t("구독 요금이 두 번 청구됐어요.", "I was billed twice for my subscription."),
+             questions: { billing: { type: "noul", instructions: t("결제 관련 문의인가요?", "Is this message about billing?") } } }
+           : { model, voice: route.voice_alias, input: t("안녕하세요.", "Hello.").slice(0, route.max_text_length ?? undefined) };
   const option = route.capability === "chat" ? " --no-buffer" : "";
   const lines = [
     `curl --silent --show-error --fail-with-body${option} ${shellQuote(`${base}${responses ? "/responses" : path}`)}`,

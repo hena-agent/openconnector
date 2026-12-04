@@ -3,6 +3,7 @@ import type { MediaInput, MediaUsage } from "../media/store.js";
 import type { TokenUsage } from "../money.js";
 import type { ChatParameters, ResponsesParameters } from "./openai-schemas.js";
 import type { Route } from "../store.js";
+import type { DecisionRequest } from "./decision-schemas.js";
 
 // Text adapters speak the gateway's public wire formats, not the upstream format.
 // Billing metadata is normalized independently of the public response.
@@ -37,6 +38,13 @@ export interface TextRequestContext {
   session?: string;
 }
 
+export interface DecisionBinding {
+  connect: (credential: string, route: Route) => {
+    complete: (input: DecisionRequest, signal: AbortSignal) => Promise<TextEvent<object | null> & { upstreamId?: string | null }>;
+  };
+  failure: TextFailureMapper;
+}
+
 export interface TextBinding<Protocol, Input> {
   connect: (credential: string, route: Route, signal: AbortSignal, context: TextRequestContext) => Protocol | Promise<Protocol>;
   streaming: boolean;
@@ -69,6 +77,7 @@ export interface ProviderAdapter {
   };
   image?: MediaGenerator<"image">;
   speech?: MediaGenerator<"speech">;
+  decision?: DecisionBinding;
 }
 
 export type ProviderRegistry = ReadonlyMap<string, ProviderAdapter>;

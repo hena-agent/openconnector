@@ -72,18 +72,18 @@ interface RouteRow {
   output_limit: number;
 }
 
-export async function findRoute(pool: Pool, auth: ProjectAuth, model?: string): Promise<Route | undefined> {
+export async function findRoute(pool: Pool, auth: ProjectAuth, model?: string, capability: "chat" | "decision" = "chat"): Promise<Route | undefined> {
   const { rows: [row] } = await pool.query<RouteRow>(`
     SELECT m.*, c.id AS effective_id, c.credential, c.payer, c.auth_mode
      FROM effective_project_models m JOIN connections c
       ON (c.workspace_id, c.id, c.provider) = (m.workspace_id, coalesce(m.byok_connection_id, m.connection_id), m.provider)
-     WHERE m.workspace_id = $1 AND m.effective_project_id = $2 AND m.capability = 'chat'
+     WHERE m.workspace_id = $1 AND m.effective_project_id = $2 AND m.capability = $4
        AND (CASE WHEN $3::text IS NULL THEN m.effective_is_default
         ELSE m.alias = $3 OR m.qualified_alias = $3
           OR (m.provider <> 'openai-chatgpt' AND NOT m.qualified_only AND m.provider_model = $3) END)
     ORDER BY (m.alias = $3 OR coalesce(m.qualified_alias = $3,false)) DESC NULLS LAST
     LIMIT 1
-  `, [auth.workspace_id, auth.project_id, model ?? null]);
+  `, [auth.workspace_id, auth.project_id, model ?? null, capability]);
   if (!row) return undefined;
   return {
     id: row.id,
@@ -115,7 +115,7 @@ export async function listModels(pool: Pool, auth: ProjectAuth, llmOnly = false)
            c.payer, c.disabled_at IS NULL AS available,
            EXTRACT(EPOCH FROM now())::integer AS created
      FROM effective_project_models m JOIN connections c ON c.id=coalesce(m.byok_connection_id,m.connection_id)
-     WHERE m.workspace_id = $1 AND m.effective_project_id = $2 AND (NOT $3::boolean OR m.capability = 'chat')
+      WHERE m.workspace_id = $1 AND m.effective_project_id = $2 AND (NOT $3::boolean OR m.capability IN ('chat','decision'))
     ORDER BY m.alias
   `, [auth.workspace_id, auth.project_id, llmOnly]);
   return rows;
@@ -192,7 +192,8 @@ export async function requireActiveByok(pool: Pool, projectId: string, connectio
   if (!result.rowCount) throw new ConnectionUnavailable();
 }
 
-export async function reserve(pool: Pool, auth: ProjectAuth, id: string, route: Route, maxOutput: number, byokEnabled = false) {
+export async function reserve(pool: Pool, auth: ProjectAuth, id: string, route: Route, maxOutput: number, byokEnabled = false,
+  capability: "chat" | "decision" = "chat") {
   const subscription = route.provider === "openai-chatgpt";
   const estimate = subscription ? null : priceTokens(route, route.contextLimit, maxOutput);
   await transaction(pool, async (client) => {
@@ -203,9 +204,9 @@ export async function reserve(pool: Pool, auth: ProjectAuth, id: string, route: 
         AND c.disabled_at IS NULL AND c.credential IS NOT NULL
         AND m.provider=$5 AND c.provider=$5 AND m.provider_model=$6 AND m.price_version=$7 AND m.input_rate=$8 AND m.output_rate=$9
         AND m.cached_input_rate IS NOT DISTINCT FROM $10::bigint AND m.context_limit=$11 AND m.output_limit=$12
-        AND m.routing_target IS NOT DISTINCT FROM $13::text
+        AND m.routing_target IS NOT DISTINCT FROM $13::text AND m.capability=$14
     `, [auth.workspace_id, auth.project_id, route.id, route.connectionId, route.provider, route.providerModel, route.priceVersion,
-      route.inputRate, route.outputRate, route.cachedInputRate, route.contextLimit, route.outputLimit, route.routingTarget]);
+      route.inputRate, route.outputRate, route.cachedInputRate, route.contextLimit, route.outputLimit, route.routingTarget, capability]);
     if (!current.rowCount || (route.payer === "byok" && !byokEnabled)) throw new ConnectionUnavailable();
     const { month, day } = await ensureBudget(client, auth, limits, route.payer, estimate);
     const reservedUnits = route.contextLimit + maxOutput;
@@ -213,13 +214,13 @@ export async function reserve(pool: Pool, auth: ProjectAuth, id: string, route: 
     await client.query(`
       INSERT INTO requests (id, workspace_id, project_id, project_key_id, connection_id, payer,
         provider, provider_model, price_version, input_rate, output_rate, cached_input_rate,
-        budget_month, reserved_microusd, quota_day, reserved_units,routing_target)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+        budget_month, reserved_microusd, quota_day, reserved_units,routing_target,capability)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
     `, [
       id, auth.workspace_id, auth.project_id, auth.key_id, route.connectionId, route.payer, route.provider,
       route.providerModel, route.priceVersion, route.inputRate, route.outputRate, route.cachedInputRate,
       month, estimate, route.payer === "byok" ? day : null, route.payer === "byok" ? reservedUnits : null,
-      route.routingTarget,
+      route.routingTarget, capability,
     ]);
   });
 }

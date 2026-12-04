@@ -6,7 +6,7 @@ OpenConnector는 Disco에서 `main` 브랜치를 기준으로 배포합니다.
 
 ## Disco 배포
 
-Disco 프로젝트 `openconnector`의 `web` 서비스가 `connector.bvlt.run`에서 API와 콘솔을 함께 제공합니다. 현재 Disco 배포는 텍스트 전용이며, 스토리지가 없는 경우 `GET /api/ready`의 `storage`는 `unconfigured`입니다.
+Disco 프로젝트 `openconnector`의 `web` 서비스가 `connector.bvlt.run`에서 텍스트·판단 API와 콘솔을 제공합니다. 스토리지가 없는 경우 `GET /api/ready`의 `storage`는 `unconfigured`입니다.
 
 - OpenAI SDK 주소: `https://connector.bvlt.run/api/v1` (`/v1`도 계속 지원)
 - 콘솔 주소: `https://connector.bvlt.run/console`
@@ -126,7 +126,7 @@ Next.js App Router 콘솔은 `apps/console`에 있습니다. `/ko`와 `/en`은 �
 
 `CONNECTOR_API_KEY`에는 위에서 발급받은 프로젝트 키를 설정합니다. OpenAI SDK, Pi, OpenCode에서 주소는 `http://127.0.0.1:3000/v1`입니다. 별도 SDK가 필요하지 않습니다. [클라이언트 설정과 지원 범위](docs/sdk-compatibility.md)를 참고하세요. 다음 생성 요청은 실제 OpenAI 사용량에 포함됩니다.
 
-관리 콘솔의 **API 키 → 빠른 시작**에서도 현재 프로젝트의 API 주소와 기본 모델을 반영한 텍스트·이미지·음성 `curl` 예제를 복사할 수 있습니다. 예제에는 키 원문을 넣지 않습니다.
+관리 콘솔의 **API 키 → 빠른 시작**에서도 현재 프로젝트의 API 주소와 기본 모델을 반영한 텍스트·이미지·음성·판단 `curl` 예제를 복사할 수 있습니다. 예제에는 키 원문을 넣지 않습니다.
 
 ```sh
 curl -NsS http://127.0.0.1:3000/v1/chat/completions \
@@ -136,6 +136,25 @@ curl -NsS http://127.0.0.1:3000/v1/chat/completions \
 ```
 
 HTTP 요청에서 `model`을 생략하면 프로젝트 기본 모델을 사용합니다. SDK가 `model`을 요구하면 `chat/primary` 또는 프로젝트의 실제 모델 ID를 넣습니다. Chat Completions와 Responses에서 텍스트, 함수 도구 호출과 결과, 스트리밍을 지원합니다. 멀티모달 입력, 공급자 호스팅 도구, ChatGPT 구독 로그인은 지원하지 않습니다.
+
+### TypeSafe Jev 판단
+
+콘솔의 **공급자 → 판단**에서 TypeSafe API 키로 `jev-1.14.0`을 등록하거나, 기존 OpenRouter 연결을 선택해 `typesafe/jev-1.14`를 등록합니다. 입력 단가는 공급자의 현재 단가를 확인해 저장합니다. 두 연결 모두 기존 프로젝트 키와 같은 경로를 사용합니다.
+
+```sh
+curl -sS --fail-with-body http://127.0.0.1:3000/v1/decisions \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "decision/primary",
+    "state": "구독 요금이 두 번 청구됐어요.",
+    "questions": {
+      "billing": {"type": "noul", "instructions": "결제 관련 문의인가요?"}
+    }
+  }'
+```
+
+`answers.billing.noul`은 ‘예’의 확률입니다. `choice`는 후보 중 하나를 고르고, `score`는 순서가 있는 기준으로 점수를 매깁니다. `model`을 생략하면 판단 기본 모델을 사용합니다. 호출 후 콘솔의 **사용량**에서 토큰과 비용 상태를 확인할 수 있습니다. 이 요청은 선택한 공급자 계정에 과금될 수 있습니다.
 
 ### 이미지와 음성
 

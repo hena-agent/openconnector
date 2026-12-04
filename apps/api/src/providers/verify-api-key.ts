@@ -5,6 +5,7 @@ const lookups: Partial<Record<ProviderId, { url: string; keyHeader?: string; ver
   anthropic: { url: "https://api.anthropic.com/v1/models?limit=1", keyHeader: "x-api-key", version: "2023-06-01" },
   gemini: { url: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", keyHeader: "x-goog-api-key" },
   openrouter: { url: "https://openrouter.ai/api/v1/key" },
+  typesafe: { url: "https://api.typesafe.ai/v1/models" },
   mistral: { url: "https://api.mistral.ai/v1/models" },
   deepseek: { url: "https://api.deepseek.com/models" },
   groq: { url: "https://api.groq.com/openai/v1/models" },
