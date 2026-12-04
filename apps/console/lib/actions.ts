@@ -191,7 +191,7 @@ export async function checkChatgptDevice(attempt: string) {
 
 export async function removeChatgptSession(locale: Locale, project: string, form: FormData) {
   const p = id(project);
-  await requireScope(localeOf(locale), { project: p }, "operator");
+  await requireScope(localeOf(locale), { project: p }, "owner");
   const path = url(locale, "providers", p);
   let outcome: string;
   try {
@@ -206,7 +206,7 @@ export async function removeChatgptSession(locale: Locale, project: string, form
 
 export async function removeWorkspaceChatgptSession(locale: Locale, workspace: string, form: FormData) {
   const w = id(workspace);
-  await requireScope(localeOf(locale), { workspace: w }, "operator");
+  await requireScope(localeOf(locale), { workspace: w }, "owner");
   const path = workspaceConnectionsUrl(locale, w);
   let outcome: string;
   try {
@@ -260,8 +260,7 @@ const destinations: Record<Mutation, Section> = {
 export async function update(locale: Locale, project: string, mutation: Mutation, form: FormData) {
   const p = id(project);
   if (!Object.hasOwn(destinations, mutation)) throw new Error("Invalid console action");
-  const permission = mutation === "rename" || mutation === "revoke-key" ? "write"
-    : mutation === "budget" && form.get("target") === "project" ? "owner" : "operator";
+  const permission = mutation === "rename" || mutation === "revoke-key" ? "write" : "owner";
   await requireScope(localeOf(locale), { project: p }, permission);
   const target = url(locale, destinations[mutation], p);
   let errorCode: string | undefined;
@@ -281,7 +280,6 @@ export async function update(locale: Locale, project: string, mutation: Mutation
       case "budget": {
         const budgetTarget = field(form, "target");
         if (budgetTarget !== "workspace" && budgetTarget !== "project") throw new Invalid();
-        if (inviteMode() && budgetTarget !== "project") throw new Invalid();
         await updateBudget(pool, p, budgetTarget, amount(field(form, "amount")));
         break;
       }
@@ -313,7 +311,7 @@ export async function update(locale: Locale, project: string, mutation: Mutation
 
 export async function saveConnection(locale: Locale, project: string, selected: string, rotates: boolean, mode: AuthMode, form: FormData) {
   const p = id(project);
-  await requireScope(localeOf(locale), { project: p }, "operator");
+  await requireScope(localeOf(locale), { project: p }, "owner");
   const kind = provider(selected);
   const target = url(locale, "providers", p);
   let errorCode: string | undefined;
@@ -321,6 +319,7 @@ export async function saveConnection(locale: Locale, project: string, selected: 
   try {
     const input = { provider: kind, name: rotates ? "" : connectionName(providerCatalog[kind].name, form) };
     if (mode === "workload-identity" && !rotates) {
+      if (inviteMode()) throw new Invalid();
       saved = await saveCompanyConnection(db(), p, companyKey(), { ...input, workloadProfile: field(form, "workload_profile") });
     } else {
       if (mode !== "api-key") throw new Invalid();
@@ -343,7 +342,7 @@ export async function saveConnection(locale: Locale, project: string, selected: 
 export async function editWorkspaceConnection(locale: Locale, workspace: string, selected: string,
   operation: "add" | "rotate" | "rename", project: string | undefined, form: FormData) {
   const w = id(workspace);
-  await requireScope(localeOf(locale), { workspace: w }, "operator");
+  await requireScope(localeOf(locale), { workspace: w }, "owner");
   const kind = provider(selected);
   const target = project ? url(locale, "providers", id(project)) : workspaceConnectionsUrl(locale, w);
   const outcome = new URLSearchParams({ provider: kind });
@@ -369,7 +368,7 @@ export async function editWorkspaceConnection(locale: Locale, workspace: string,
 
 export async function changeWorkspaceModel(locale: Locale, workspace: string, operation: "save" | "default" | "delete", form: FormData) {
   const w = id(workspace);
-  await requireScope(localeOf(locale), { workspace: w }, "operator");
+  await requireScope(localeOf(locale), { workspace: w }, "owner");
   const kind = provider(field(form, "provider"));
   const target = workspaceConnectionsUrl(locale, w);
   const outcome = new URLSearchParams({ type: providerTab(kind, form), provider: kind });
@@ -394,7 +393,7 @@ export async function changeWorkspaceModel(locale: Locale, workspace: string, op
 
 export async function useProjectModelInWorkspace(locale: Locale, project: string, form: FormData) {
   const p = id(project);
-  await requireScope(localeOf(locale), { project: p }, "operator");
+  await requireScope(localeOf(locale), { project: p }, "owner");
   const kind = provider(field(form, "provider"));
   const outcome = new URLSearchParams({ type: providerTab(kind, form), provider: kind });
   try {
@@ -407,7 +406,7 @@ export async function useProjectModelInWorkspace(locale: Locale, project: string
 
 export async function shareConnection(locale: Locale, project: string, selected: string, form: FormData) {
   const p = id(project);
-  await requireScope(localeOf(locale), { project: p }, "operator");
+  await requireScope(localeOf(locale), { project: p }, "owner");
   const kind = provider(selected);
   const target = url(locale, "providers", p);
   const outcome = new URLSearchParams({ type: providerTab(kind, form), provider: kind });
@@ -421,7 +420,7 @@ export async function shareConnection(locale: Locale, project: string, selected:
 
 export async function renameProjectOAuthConnection(locale: Locale, project: string, selected: string, form: FormData) {
   const p = id(project);
-  await requireScope(localeOf(locale), { project: p }, "operator");
+  await requireScope(localeOf(locale), { project: p }, "owner");
   const kind = provider(selected);
   const target = url(locale, "providers", p);
   const query = kind === "openai-chatgpt" ? "type=chat&provider=openai&auth=chatgpt"

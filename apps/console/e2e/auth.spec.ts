@@ -42,6 +42,21 @@ test.describe("invite-only console", () => {
       await page.getByRole("button", { name: "Accept invitation" }).click();
       await expect(page.getByRole("link", { name: "Team project", exact: true })).toBeVisible();
       await expect(page.getByText("Unrelated project")).toHaveCount(0);
+      await page.getByRole("link", { name: "Team project", exact: true }).click();
+      await page.getByRole("link", { name: "Providers & models", exact: true }).click();
+      await expect(page).toHaveURL(`${consoleURL}/en/workspaces/${workspace}/connections`);
+      await page.goto(`${consoleURL}/en/workspaces/${workspace}/connections?type=chat&provider=openai`);
+      await page.getByLabel("Connection name (optional)").fill("Owner OpenAI");
+      await page.getByLabel("OpenAI API key", { exact: true }).fill("browser-secret-access");
+      await page.getByRole("button", { name: "Add connection", exact: true }).click();
+      await expect(page.getByRole("status")).toContainText("Connection added.");
+      await expect(page.getByText("Owner OpenAI", { exact: true }).first()).toBeVisible();
+      expect((await page.goto(`${consoleURL}/en/projects/${otherProject}/providers`))?.status()).toBe(404);
+      await page.goto(`${consoleURL}/en/projects/${project}/usage`);
+      const workspaceBudget = page.locator("section").filter({ has: page.getByRole("heading", { name: "Workspace budget" }) });
+      await workspaceBudget.getByLabel("Monthly limit (USD)").fill("30");
+      await workspaceBudget.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(workspaceBudget).toContainText("$30.00");
       await page.goto(`${consoleURL}/en/workspaces/${workspace}/members`);
       await page.getByLabel("Email").fill(member);
       await page.getByRole("button", { name: "Send invitation" }).click();
@@ -53,6 +68,8 @@ test.describe("invite-only console", () => {
       await expect(memberPage.getByRole("heading", { name: "Team project" })).toBeVisible();
       await expect(memberPage.getByRole("button", { name: "Save name" })).toHaveCount(0);
       expect((await memberPage.goto(`${consoleURL}/en/projects/${project}/keys`))?.status()).toBe(404);
+      expect((await memberPage.goto(`${consoleURL}/en/workspaces/${workspace}/connections`))?.status()).toBe(404);
+      expect((await memberPage.goto(`${consoleURL}/en/projects/${project}/providers`))?.status()).toBe(404);
       expect((await memberPage.goto(`${consoleURL}/en/projects/${otherProject}/usage`))?.status()).toBe(404);
 
       await page.reload();
@@ -60,6 +77,7 @@ test.describe("invite-only console", () => {
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByText(`${member} · Admin`, { exact: true })).toBeVisible();
       expect((await memberPage.goto(`${consoleURL}/en/projects/${project}/keys`))?.status()).toBe(200);
+      expect((await memberPage.goto(`${consoleURL}/en/projects/${project}/providers`))?.status()).toBe(404);
 
       await page.getByLabel(`Role · ${member}`).selectOption("remove");
       await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -77,6 +95,15 @@ test.describe("local console", () => {
   test("opens a direct loopback console without a session cookie", async ({ connector, page, request }) => {
     await page.goto(`${connector.consoleURL}/en/login`);
     await expect(page.getByRole("heading", { name: "Create your first workspace" })).toBeVisible();
+    const icon = await page.locator('link[rel="icon"]').getAttribute("href");
+    const iconResponse = await request.get(new URL(icon!, page.url()).href, { maxRedirects: 0 });
+    expect(iconResponse.ok()).toBe(true);
+    expect(iconResponse.headers()["content-type"]).toContain("image/svg+xml");
+    expect(await page.evaluate(async () => {
+      const faces = await document.fonts.load('600 16px "IBM Plex Sans Variable"', "OpenConnector");
+      const korean = await document.fonts.load('600 16px "Noto Sans KR Variable"', "워크스페이스");
+      return faces.length > 0 && korean.length > 0;
+    })).toBe(true);
     expect(await page.context().cookies()).toEqual([]);
     const response = await request.get(`${connector.consoleURL.replace("connector.localhost", "127.0.0.1")}/en`,
       { headers: { host: "outside.example.test" }, maxRedirects: 0 });

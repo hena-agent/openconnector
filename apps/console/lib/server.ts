@@ -67,13 +67,17 @@ export async function activeSessionId() {
   return id && await sessionIsActive(id) ? id : null;
 }
 export async function adminKey() {
+  if (inviteMode()) {
+    const session = await userSession();
+    return session?.user.emailVerified ? session.session.id : null;
+  }
   const id = await activeSessionId();
   if (id) return id;
   if (accessOnly() && await authenticated()) return "access";
   return null;
 }
 export async function adminKeyActive(key: string) {
-  if (inviteMode()) return false;
+  if (inviteMode()) return await adminKey() === key;
   if (key === "access") return accessOnly() && await authenticated();
   return sessionIsActive(key);
 }
@@ -127,7 +131,7 @@ export async function signIn(token: string) {
 }
 
 export type WorkspaceRole = "owner" | "admin" | "viewer";
-export type ConsolePermission = "read" | "write" | "owner" | "operator";
+export type ConsolePermission = "write" | "owner";
 export type ConsoleScope = { workspace: string } | { project: string };
 
 export async function workspaceRoles(userId: string) {
@@ -136,15 +140,14 @@ export async function workspaceRoles(userId: string) {
   return new Map(result.rows.map(row => [row.workspace_id, row.role]));
 }
 
-async function hasScope(scope: ConsoleScope, permission: ConsolePermission) {
-  if (permission === "operator") return false;
+export async function hasScope(scope: ConsoleScope, permission: ConsolePermission) {
   const session = await userSession();
   if (!session?.user.emailVerified) return false;
   const { rows: [member] } = "workspace" in scope
     ? await db().query<{ role: WorkspaceRole }>("SELECT role FROM console_workspace_members WHERE user_id=$1 AND workspace_id=$2", [session.user.id, scope.workspace])
     : await db().query<{ role: WorkspaceRole }>(`SELECT m.role FROM console_workspace_members m
         JOIN projects p ON p.workspace_id=m.workspace_id WHERE m.user_id=$1 AND p.id=$2`, [session.user.id, scope.project]);
-  return Boolean(member && (permission === "read" || member.role === "owner" ||
+  return Boolean(member && (member.role === "owner" ||
     (permission === "write" && member.role === "admin")));
 }
 

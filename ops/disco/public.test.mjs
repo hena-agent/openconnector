@@ -14,8 +14,13 @@ test("public pages and console entry do not intercept API or admin routes", asyn
     const response = await fetch(origin + path);
     assert.equal(response.status, 200, path);
     assert.ok(response.headers.get("content-security-policy"));
-    assert.ok((await response.text()).length > 100);
+    const body = await response.text();
+    assert.ok(body.length > 100);
+    if (path !== "/site.css") assert.match(body, /rel="icon"[^>]+href="\/favicon\.svg"/);
   }
+  const icon = await fetch(origin + "/favicon.svg");
+  assert.equal(icon.status, 200);
+  assert.match(icon.headers.get("content-type"), /^image\/svg\+xml/);
   const head = await fetch(origin + "/docs", { method: "HEAD" });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");

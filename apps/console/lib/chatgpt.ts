@@ -2,7 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { authorization, clientIdPattern, deviceClientId, exchangeChatgptCode, exchangeDeviceCode, pollDeviceCode, requestDeviceCode } from "@connector/api/chatgpt-auth";
 import { chatgptHost, chatgptRegistration, chatgptWorkspaceRegistration, saveChatgptConnection, saveWorkspaceChatgptConnection } from "@connector/api/chatgpt-connections";
-import { adminKeyActive, companyKey, db, inviteMode, sessionIsActive } from "./server";
+import { adminKeyActive, companyKey, db, hasScope, inviteMode, sessionIsActive } from "./server";
 import { url, workspaceConnectionsUrl, type Locale } from "./locale";
 import { localAdminOrigin, localCallbackHost, localOAuthPreview } from "./origin";
 
@@ -80,7 +80,7 @@ async function startDevice(scope: DeviceScope, locale: Locale, adminSession: str
   let stage = "config";
   try {
     const key = companyKey();
-    if (inviteMode() || !key || !(await adminKeyActive(adminSession))) throw new DeviceLoginUnavailable();
+    if (!key || !await canManageDevice(scope, adminSession)) throw new DeviceLoginUnavailable();
     stage = "scope";
     const exists = "project" in scope
       ? await db().query("SELECT 1 FROM projects WHERE id=$1", [scope.project])
@@ -101,7 +101,7 @@ async function startDevice(scope: DeviceScope, locale: Locale, adminSession: str
       const same = "project" in pending.scope && "project" in scope ? pending.scope.project === scope.project
         : "workspace" in pending.scope && "workspace" in scope ? pending.scope.workspace === scope.workspace : false;
       if (pending.expiresAt <= now || pending.adminSession === adminSession && same ||
-          !(await adminKeyActive(pending.adminSession))) deviceAttempts.delete(id);
+          (!inviteMode() && !(await adminKeyActive(pending.adminSession)))) deviceAttempts.delete(id);
     }
     if (deviceAttempts.size >= 32) throw new DeviceLoginUnavailable();
     const expiresAt = now + deviceLifetime;
@@ -127,26 +127,31 @@ export const startWorkspaceChatgptDevice = (workspace: string, locale: Locale, a
   connection: string | undefined, name: string) =>
   startDevice({ workspace }, locale, adminSession, connection, name);
 
+async function canManageDevice(scope: DeviceScope, adminSession: string) {
+  return await adminKeyActive(adminSession) && (!inviteMode() || await hasScope(scope, "owner"));
+}
+
 export async function pollChatgptDevice(id: string): Promise<DevicePoll> {
-  if (inviteMode() || !/^[A-Za-z0-9_-]{43}$/.test(id)) return { status: "expired" };
+  if (!/^[A-Za-z0-9_-]{43}$/.test(id)) return { status: "expired" };
   const attempt = deviceAttempts.get(id);
   if (!attempt) return { status: "expired" };
-  if (attempt.expiresAt <= Date.now() || !(await adminKeyActive(attempt.adminSession))) {
+  if (attempt.expiresAt <= Date.now()) {
     deviceAttempts.delete(id);
     return { status: "expired" };
   }
+  if (!await canManageDevice(attempt.scope, attempt.adminSession)) return { status: "expired" };
   if (attempt.busy) return { status: "pending" };
   attempt.busy = true;
   let stage = "poll";
   try {
     const grant = await pollDeviceCode(attempt.deviceAuthId, attempt.userCode);
     if (!grant) return { status: "pending" };
-    if (!(await adminKeyActive(attempt.adminSession))) { deviceAttempts.delete(id); return { status: "expired" }; }
+    if (!await canManageDevice(attempt.scope, attempt.adminSession)) { deviceAttempts.delete(id); return { status: "expired" }; }
     stage = "exchange";
     const key = companyKey();
     if (!key) throw new Error("connection encryption is not configured");
     const session = await exchangeDeviceCode({ grant, clientId: attempt.clientId, hostId: attempt.hostId, previous: attempt.previous });
-    if (!(await adminKeyActive(attempt.adminSession))) { deviceAttempts.delete(id); return { status: "expired" }; }
+    if (!await canManageDevice(attempt.scope, attempt.adminSession)) { deviceAttempts.delete(id); return { status: "expired" }; }
     stage = "save";
     const connection = "project" in attempt.scope
       ? await saveChatgptConnection(db(), key, attempt.scope.project, attempt.name, session, attempt.previous, true)

@@ -28,8 +28,9 @@ const icons: Record<Section, LucideIcon> = { overview: LayoutDashboard, projects
 function Title({ title, desc, tag }: { title: string; desc: string; tag?: string }) {
   return <header className="title">{tag && <p className="kicker">{tag}</p>}<h1>{title}</h1><p>{desc}</p></header>;
 }
-export function Shell({ locale, projects, project, workspace, active, children, canWrite = true }: Localized & {
-  projects: ProjectSummary[]; project?: string; workspace?: string; active: Section; children: React.ReactNode; canWrite?: boolean;
+export function Shell({ locale, projects, project, workspace, active, children, canWrite = true, canManageProviders = !inviteMode() }: Localized & {
+  projects: ProjectSummary[]; project?: string; workspace?: string; active: Section; children: React.ReactNode;
+  canWrite?: boolean; canManageProviders?: boolean;
 }) {
   const t = words(locale);
   const menu = labels(locale);
@@ -37,11 +38,15 @@ export function Shell({ locale, projects, project, workspace, active, children, 
   const hosted = inviteMode();
   const nav = <nav aria-label={t("사이드 메뉴", "Sidebar")}>
         <p className="kicker">{t("관리", "MANAGE")}</p>
-        {sections.filter(section => !hosted || (section !== "settings" && (section !== "keys" || canWrite))).map((section) => {
+        {hosted && <Link className="nav-item" href={`/${locale}/workspaces`}>
+          <SquareStack size={18} strokeWidth={1.75} aria-hidden="true" />{t("워크스페이스", "Workspaces")}
+        </Link>}
+        {sections.filter(section => !hosted || (section !== "settings" &&
+          (section !== "keys" || canWrite) && (section !== "providers" || canManageProviders))).map((section) => {
           const unavailable = !project && section !== "projects" && section !== "settings" && section !== "providers";
-          const href = section === "providers" ? hosted ? `/${locale}/workspaces` : workspaceConnectionsUrl(locale, workspaceId) : url(locale, section, project);
+          const href = section === "providers" ? workspaceConnectionsUrl(locale, workspaceId) : url(locale, section, project);
           const Icon = icons[section];
-          const content = <><Icon size={18} strokeWidth={1.75} aria-hidden="true" />{hosted && section === "providers" ? t("워크스페이스", "Workspaces") : menu[section]}</>;
+          const content = <><Icon size={18} strokeWidth={1.75} aria-hidden="true" />{menu[section]}</>;
           return unavailable
             ? <span className="nav-item disabled" key={section}>{content}</span>
             : <Link className="nav-item" key={section} href={href} aria-current={active === section ? "page" : undefined}>
@@ -171,7 +176,10 @@ export function WorkspaceList({ locale, projects, workspaces, roles }: Localized
     <Link href={`/${locale}/invitations`}>{t("받은 초대", "My invitations")}</Link>
     <ul className="rows">{workspaces.map(id => <li key={id}>
       <Link href={`/${locale}/projects?workspace=${id}`}><code>{short(id)}</code></Link>
-      {roles.get(id) === "owner" && <Link href={`/${locale}/workspaces/${id}/members`}>{t("팀원 관리", "Team members")}</Link>}
+      {roles.get(id) === "owner" && <>
+        <Link href={workspaceConnectionsUrl(locale, id)}>{t("공급자 및 모델", "Providers & models")}</Link>
+        <Link href={`/${locale}/workspaces/${id}/members`}>{t("팀원 관리", "Team members")}</Link>
+      </>}
     </li>)}</ul>
   </section>;
   return <>
@@ -198,7 +206,9 @@ function remaining(limit: string, calculated: string, reserved: string) {
   const result = BigInt(limit) - BigInt(calculated) - BigInt(reserved);
   return dollars(result > 0n ? result : 0n);
 }
-export function Overview({ locale, data, canWrite = true }: Localized & { data: Data; canWrite?: boolean }) {
+export function Overview({ locale, data, canWrite = true, canManageProviders = true }: Localized & {
+  data: Data; canWrite?: boolean; canManageProviders?: boolean;
+}) {
   const t = words(locale);
   const project = data.project.id;
   const routes = data.routes.filter(r => r.is_default);
@@ -206,12 +216,12 @@ export function Overview({ locale, data, canWrite = true }: Localized & { data: 
   const recent = data.usage.filter(r => r.state === "unconfirmed" || r.state === "not_sent").slice(0,5);
   return <><Title title={nameOf(data.project)} tag={t("프로젝트 개요", "PROJECT OVERVIEW")} desc={t("연결 상태와 남은 예산을 확인하세요.", "Check model connections and remaining budget.")} />
     <div className="metrics">
-       {inviteMode() ? <div><span>{t("사용 가능한 기본 모델", "Available defaults")}</span><strong>{routes.filter(r => !r.disabled_at).length}<small> / 3</small></strong></div>
+       {!canManageProviders ? <div><span>{t("사용 가능한 기본 모델", "Available defaults")}</span><strong>{routes.filter(r => !r.disabled_at).length}<small> / 3</small></strong></div>
          : <Link href={url(locale, "providers", project)}><span>{t("사용 가능한 기본 모델", "Available defaults")}</span><strong>{routes.filter(r => !r.disabled_at).length}<small> / 3</small></strong></Link>}
       <Link href={url(locale, "usage", project)}><span>{t("이번 달 남은 운영 예산", "Monthly budget remaining")}</span><strong>{remaining(data.project.project_budget, data.spend.settled, data.spend.reserved)}</strong></Link>
        {canWrite && <Link href={url(locale, "keys", project)}><span>{t("표시된 활성 API 키", "Active keys in list")}</span><strong>{activeKeys}</strong></Link>}
     </div>
-     {!inviteMode() && (!routes.length || !activeKeys) ? <section className="panel"><h2>{t("시작하기", "Get started")}</h2>
+     {canManageProviders && (!routes.length || !activeKeys) ? <section className="panel"><h2>{t("시작하기", "Get started")}</h2>
       <ol className="setup"><li>{t("프로젝트 만들기 완료", "Project created")}</li><li><Link href={url(locale, "providers", project)}>{t("공급자 연결 및 기본 모델 설정", "Connect a provider and set a default")}</Link></li><li><Link href={url(locale, "keys", project)}>{t("프로젝트 API 키 발급", "Issue a project API key")}</Link></li></ol>
     </section> : null}
     <section className="panel"><h2>{t("확인이 필요한 최근 요청", "Recent requests to review")}</h2>
@@ -591,10 +601,12 @@ function CompanyConnections({ locale, project, workspace, provider, capability, 
          <summary><Plus size={15} />{t("API 키 연결 추가", "Add API key connection")}</summary>
           <WorkspaceKeyForm locale={locale} workspace={workspace} provider={provider} project={project} capability={capability} />
        </details>}
-    {!company && !chatgpt ? <p className="help"><Link href={url(locale, "settings", project)}>
-      {t("공급자 연결을 저장하려면 암호화 설정을 확인하세요.", "Check encryption settings to save provider connections.")}
-    </Link></p> : null}
-     {project && company && supportsWorkloadIdentity(provider) && <details className="advanced" open={vertex || undefined}>
+     {!company && !chatgpt && <p className="help">{inviteMode()
+       ? t("운영자에게 공급자 연결 암호화 설정을 요청하세요.", "Ask the operator to configure provider connection encryption.")
+       : <Link href={url(locale, "settings", project)}>
+         {t("공급자 연결을 저장하려면 암호화 설정을 확인하세요.", "Check encryption settings to save provider connections.")}
+       </Link>}</p>}
+     {project && company && !inviteMode() && supportsWorkloadIdentity(provider) && <details className="advanced" open={vertex || undefined}>
       <summary>{t("워크로드 ID로 연결 (OAuth)", "Connect with workload identity (OAuth)")}</summary>
       <p className="help">{t("서버에 이 프로젝트용으로 등록한 워크로드 프로필의 이름을 입력하세요. 토큰이나 개인 구독 로그인은 사용하지 않습니다.",
         "Enter the server-configured workload profile for this project. Do not enter a token or sign in with a personal subscription.")}</p>
@@ -624,7 +636,9 @@ function Byok({ locale, project, route, enabled }: Localized & { project: string
     </div>}
   </details>;
 }
-export function Keys({ locale, data, apiBase, byok }: Localized & { data: Data; apiBase?: string; byok: boolean }) {
+export function Keys({ locale, data, apiBase, byok, canManageProviders = true }: Localized & {
+  data: Data; apiBase?: string; byok: boolean; canManageProviders?: boolean;
+}) {
   const t = words(locale);
   const project = data.project.id;
   return <><Title title={labels(locale).keys} desc={t("앱에 OpenConnector 프로젝트 키를 사용하세요. 공급자 키는 앱에 넣지 않습니다.", "Use an OpenConnector project key in your app. Do not put provider keys in clients.")} />
@@ -633,7 +647,8 @@ export function Keys({ locale, data, apiBase, byok }: Localized & { data: Data; 
   {k.revoked_at ? <span className="status">{t("폐기됨", "Revoked")}</span> : <RowMenu label={`${t("키 관리", "Manage key")}: ${short(k.id)}`}>
     <RowAction destructive action={update.bind(null,locale,project,"revoke-key")} fields={{key_id: k.id}}><Unplug />{t("키 폐기", "Revoke key")}</RowAction>
   </RowMenu>}</li>)}</ul> : <p className="empty">{t("발급된 키가 없습니다.", "No API keys issued yet.")}</p>}
-   </section><QuickStart key={project} locale={locale} project={project} routes={data.routes} apiBase={apiBase} byok={byok} managed={inviteMode()} /></>;
+   </section><QuickStart key={project} locale={locale} project={project} routes={data.routes} apiBase={apiBase} byok={byok}
+     canManageProviders={canManageProviders} showEnvironment={!inviteMode()} /></>;
 }
 function Budget({ locale, project, target, limit, settled, reserved, editable }: Localized & {
   project: string; target: "project"|"workspace"; limit: string; settled: string; reserved: string; editable: boolean;
