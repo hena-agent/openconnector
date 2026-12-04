@@ -83,3 +83,54 @@ test.describe("local console", () => {
     expect(response.status()).toBe(403);
   });
 });
+
+test.describe("public signup", () => {
+  test.use({ consoleAuthMode: "invite", publicSignup: true });
+
+  test("verifies a new user and creates an isolated workspace with no funded budget", async ({ page, connector }) => {
+    const { consoleURL, mail, seedTeam, memberWorkspaces } = connector;
+    const { workspace, project } = await seedTeam(owner);
+    await requestLogin(page, consoleURL, member);
+    expect(await mail()).toEqual([]);
+    await page.getByRole("link", { name: "Sign up", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Sign up", exact: true })).toBeVisible();
+    await page.getByLabel("Email").fill(member);
+    await page.getByRole("button", { name: "Send sign-up link" }).click();
+    await expect(page.getByRole("status")).toContainText("finish signing up");
+    const [message] = await mail();
+    const link = message.text.match(/http:\/\/\S+\/verify#\S+/)?.[0];
+    expect(await memberWorkspaces(member)).toEqual([]);
+    await page.goto(link!);
+    await page.getByRole("button", { name: "Continue signing in" }).click();
+    await expect(page.getByRole("heading", { name: "New project" })).toBeVisible();
+    const owned = await memberWorkspaces(member);
+    expect(owned).toEqual([{ id: expect.any(String), budget: "0", role: "owner" }]);
+    expect(owned[0].id).not.toBe(workspace);
+    expect((await page.goto(`${consoleURL}/en/projects/${project}`))?.status()).toBe(404);
+    expect((await page.goto(`${consoleURL}/en/workspaces/${workspace}/members`))?.status()).toBe(404);
+    await page.goto(`${consoleURL}/en/projects`);
+    await page.getByLabel("Project name").fill("Starter project");
+    await page.getByRole("button", { name: "Create project" }).click();
+    await expect(page.getByRole("heading", { name: "Starter project" })).toBeVisible();
+  });
+
+  test("keeps invited sign-in available after the signup mail limit is reached", async ({ page, connector }) => {
+    const { consoleURL, mail, seedTeam, exhaustSignupMail } = connector;
+    const { workspace } = await seedTeam(owner);
+    await exhaustSignupMail();
+    await page.goto(`${consoleURL}/en/signup`);
+    await page.getByLabel("Email").fill(member);
+    await page.getByRole("button", { name: "Send sign-up link" }).click();
+    await expect(page.getByRole("status")).toContainText("finish signing up");
+    expect(await mail()).toEqual([]);
+    await requestLogin(page, consoleURL, owner);
+    const [message] = await mail();
+    expect(message.to).toBe(owner);
+    await page.goto(message.text.match(/http:\/\/\S+\/verify#\S+/)![0]);
+    await page.getByRole("button", { name: "Continue signing in" }).click();
+    await expect(page.getByRole("heading", { name: "Workspace invitations" })).toBeVisible();
+    await page.getByRole("button", { name: "Accept invitation" }).click();
+    await expect(page.getByRole("link", { name: "Team project", exact: true })).toBeVisible();
+    expect(await connector.memberWorkspaces(owner)).toEqual([{ id: workspace, budget: "20000000", role: "owner" }]);
+  });
+});

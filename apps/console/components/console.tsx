@@ -4,7 +4,8 @@ import { RowAction, RowMenu, RowMenuItem } from "./row-menu";
 import type { CompanyConnection, ConsoleRoute, ProjectSummary, UsageFilter, listWorkspaceConnections, projectDetails } from "@connector/api/console-store";
 import { decisionModels, isDecisionProvider, isProviderId, jevInputRate, qualifiedTextModelId, supportedModelIds, supportsCapability, supportsWorkloadIdentity, type Capability, type ProviderId } from "@connector/api/provider-catalog";
 import type { ConsoleEnvironment } from "@connector/api/console-environment";
-import { addInitialWorkspace, addProject, changeWorkspaceModel, connectChatgpt, editWorkspaceConnection, login, logout, removeChatgptSession, removeWorkspaceChatgptSession, renameProjectOAuthConnection, saveConnection, shareConnection, update, useProjectModelInWorkspace } from "../lib/actions";
+import { addInitialWorkspace, addProject, changeWorkspaceModel, connectChatgpt, editWorkspaceConnection, login, logout, removeChatgptSession, removeWorkspaceChatgptSession, renameProjectOAuthConnection, saveConnection, shareConnection, signup, update, useProjectModelInWorkspace } from "../lib/actions";
+import { signupEnabled } from "../lib/auth";
 import { capabilities, capabilityLabels, dollars, isCapability, labels, providers, sections, url, words, workspaceConnectionsUrl, type Locale, type Section } from "../lib/locale";
 import IssueKey from "./issue-key";
 import { FilterPicker, LanguagePicker, ProjectSwitcher, ProviderPicker, WorkspacePicker } from "./pickers";
@@ -98,6 +99,7 @@ export function Flash({ locale, error, notice }: Localized & { error?: string; n
   const notices: Record<string, string> = {
     invited: t("초대 메일을 보냈습니다.", "Invitation email sent."),
     link: t("초대받은 주소라면 로그인 링크를 보냈습니다.", "If this address has access, you’ll receive a sign-in link."),
+    "signup-link": t("이메일을 확인해 주세요. 인증 링크를 열면 가입을 완료할 수 있습니다.", "Check your email for a link to finish signing up."),
     "project-created": t("프로젝트를 만들었습니다. 공급자를 연결하세요.","Project created. Connect your first provider."),
     "connection-created": t("연결을 추가했습니다. 모델에서 이 연결을 선택하세요.", "Connection added. Select it when adding a model."),
     "connection-rotated": t("연결 키를 교체했습니다.", "Connection key rotated."),
@@ -112,20 +114,30 @@ export function Flash({ locale, error, notice }: Localized & { error?: string; n
   };
   return notice ? <p className="notice" role="status">{Object.hasOwn(notices, notice) ? notices[notice] : t("변경 사항을 저장했습니다.","Changes saved.")}</p> : null;
 }
-export function Login({ locale, error, notice }: Localized & { error?: string; notice?: string }) {
+export function Login({ locale, error, notice, registering = false }: Localized & {
+  error?: string; notice?: string; registering?: boolean;
+}) {
   const t = words(locale);
   const hosted = inviteMode();
+  const emailLogin = signupEnabled()
+    ? t("계정 또는 초대에 사용한 이메일을 입력하세요.", "Use the email address from your account or invitation.")
+    : t("초대받은 이메일로 로그인 링크를 받으세요.", "Request a sign-in link for your invited email address.");
   return <main className="login" id="main"><div className="login-top"><span className="brand">OpenConnector</span><LanguagePicker locale={locale} /></div>
     <section className="panel login-panel">
-      <Title title={t("운영 콘솔 로그인", "Sign in to the console")} desc={hosted
-        ? t("초대받은 이메일로 로그인 링크를 받으세요.", "Request a sign-in link for your invited email address.")
-        : t("로컬 관리자 토큰으로 로그인하세요.", "Use your local administrator token.")} />
+      <Title title={registering ? t("회원가입", "Sign up") : t("운영 콘솔 로그인", "Sign in to the console")}
+        desc={registering ? t("이메일을 인증해 시작하세요.", "Verify your email to get started.") : hosted
+          ? emailLogin : t("로컬 관리자 토큰으로 로그인하세요.", "Use your local administrator token.")} />
       <Flash locale={locale} error={hosted && error && error !== "invalid" ? "link" : error} notice={notice} />
-      <form action={login.bind(null, locale)} className="form">
+      <form action={(registering ? signup : login).bind(null, locale)} className="form">
         {hosted ? <label>{t("이메일", "Email")}<input name="email" type="email" required autoComplete="email" maxLength={254} /></label>
           : <label>{t("관리자 토큰", "Administrator token")}<input name="token" type="password" required autoComplete="current-password" /></label>}
-        <button className="primary">{hosted ? t("로그인 링크 보내기", "Send sign-in link") : t("로그인", "Sign in")}</button>
+        <button className="primary">{registering ? t("가입 링크 보내기", "Send sign-up link")
+          : hosted ? t("로그인 링크 보내기", "Send sign-in link") : t("로그인", "Sign in")}</button>
       </form>
+      {signupEnabled() && <p>
+        {registering ? <Link href={`/${locale}/login`}>{t("로그인으로 돌아가기", "Back to sign-in")}</Link>
+          : <Link href={`/${locale}/signup`}>{t("회원가입", "Sign up")}</Link>}
+      </p>}
     </section>
   </main>;
 }

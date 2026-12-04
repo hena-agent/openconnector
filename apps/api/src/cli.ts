@@ -1,5 +1,5 @@
 import pg from "pg";
-import { configureMedia, migrate, provision } from "./bootstrap.js";
+import { configureMedia, grantConsoleAuth, migrate, provision } from "./bootstrap.js";
 import { createBucketIfMissing, s3FromEnv } from "./media/assets.js";
 import { usdMicros } from "./money.js";
 import { encryptionKey } from "./secrets.js";
@@ -60,6 +60,12 @@ try {
   }
   if (pool && command === "migrate") {
     await migrate(pool);
+    if (process.env.ADMIN_AUTH_MODE === "invite") {
+      const consolePool = new pg.Pool({ connectionString: required("ADMIN_DATABASE_URL"), connectionTimeoutMillis: 5000 });
+      try {
+        await grantConsoleAuth(pool, consolePool, process.env.ADMIN_ALLOW_SIGNUP === "true");
+      } finally { await consolePool.end(); }
+    }
     console.log("Migrations applied.");
   } else if (pool && command === "provision") {
     const contextLimit = positiveInt("MODEL_CONTEXT_LIMIT");
