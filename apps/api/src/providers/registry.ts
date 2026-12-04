@@ -11,6 +11,7 @@ import { directChatProvider } from "./direct-chat.js";
 import { generateSeedreamImage } from "./seedream.js";
 import { vertexWorkloads } from "./vertex-auth.js";
 import { chatgptProvider } from "./chatgpt.js";
+import { decisionProvider } from "./decisions.js";
 
 export function builtinProviders(createOpenAIClient?: Parameters<typeof openaiProvider>[0], anthropicConfig?: string, vertexConfig?: string,
   chatgpt?: Parameters<typeof chatgptProvider>): ProviderRegistry {
@@ -29,6 +30,7 @@ export function builtinProviders(createOpenAIClient?: Parameters<typeof openaiPr
     ["openai-chatgpt", chatgptProvider(...chatgpt ?? [])],
     ["seedream", { image: generateSeedreamImage }],
     ["elevenlabs", { speech: generateElevenLabsSpeech }],
+    ["typesafe", { decision: decisionProvider("typesafe") }],
   ]);
 }
 

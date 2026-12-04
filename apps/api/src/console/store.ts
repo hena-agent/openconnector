@@ -4,7 +4,7 @@ import { isWorkerCiphertext } from "../byok.js";
 import type { ByokWriter, ProviderId } from "../byok.js";
 import { hashProjectKey, newProjectKey } from "../secrets.js";
 import { insertCompanyConnection } from "../company-connections.js";
-import { providerCatalog, qualifiedTextModelId, supportsWorkloadIdentity, validModelRouting, validProviderApiKey, workloadProfileName, type AuthMode, type ChatProviderId } from "../providers/catalog.js";
+import { decisionModels, jevInputRate, providerCatalog, qualifiedTextModelId, supportsWorkloadIdentity, validModelRouting, validProviderApiKey, workloadProfileName, type AuthMode, type Capability, type ChatProviderId, type DecisionProviderId } from "../providers/catalog.js";
 import { lockWorkspace, recentUsage, transaction } from "../store.js";
 import type { UsageFilter } from "../store.js";
 export type { UsageFilter } from "../store.js";
@@ -37,7 +37,7 @@ export interface ConsoleRoute {
   is_default: boolean;
   workspace_model: boolean;
   provider: ProviderId;
-  capability: "chat" | "image" | "speech";
+  capability: Capability;
   provider_model: string;
   routing_target: string | null;
   alias: string;
@@ -324,7 +324,7 @@ export async function projectDetails(pool: Pool, id: string, usageFilter?: Usage
         WHERE r.project_id=m.effective_project_id AND r.provider=m.provider AND r.payer='byok' AND r.state<>'not_sent'
           AND r.quota_day=(now() AT TIME ZONE 'UTC')::date
       ) used
-      WHERE m.effective_project_id=$1 ORDER BY array_position(ARRAY['chat','image','speech'], m.capability),m.effective_is_default DESC,m.alias
+       WHERE m.effective_project_id=$1 ORDER BY array_position(ARRAY['chat','image','speech','decision'], m.capability),m.effective_is_default DESC,m.alias
     `, [id]),
     pool.query<{ id: string; created_at: Date; revoked_at: Date | null }>(
       "SELECT id,created_at,revoked_at FROM project_keys WHERE project_id=$1 ORDER BY created_at DESC,id LIMIT 50", [id],
@@ -377,6 +377,7 @@ export type CompanyModelForm = {
   modelId: string | null; providerKey: string | null; connectionId?: string; model: string; priceVersion: string;
 } & (
   | ({ provider: ChatProviderId; alias?: string; contextLimit: number; outputLimit: number; routingTarget?: string } & Pricing)
+  | { provider: DecisionProviderId; capability: "decision"; alias: string; inputRate: bigint }
   | { provider: "seedream"; alias: string; unitRate: bigint }
   | { provider: "elevenlabs"; alias: string; unitRate: bigint; voiceId: string; voiceAlias: string; maxTextLength: number; maxUnitsPerByte: number }
 );
@@ -392,9 +393,16 @@ export async function saveWorkspaceModel(pool: Pool, workspace: string, form: Co
 async function saveModel(pool: Pool, scope: { project: string } | { workspace: string }, key: Buffer | undefined, form: CompanyModelForm) {
   if (form.providerKey && !key) throw new CompanyKeyUnavailable();
   const { provider, modelId, model } = form;
-  const capability = providerCatalog[provider].capability;
+  const decision = "capability" in form ? form : null;
+  const capability = decision?.capability ?? providerCatalog[provider].capability;
   const chat = "contextLimit" in form ? form : null;
-  if (!validModelRouting(provider, model, chat?.routingTarget) ||
+  const billing = decision ? {
+    inputRate: decision.inputRate, outputRate: 0n, cachedInputRate: null,
+    contextLimit: decisionModels[decision.provider].contextLimit, outputLimit: 1,
+  } : chat;
+  if (decision ? model !== decisionModels[decision.provider].model || decision.inputRate < jevInputRate ||
+      !/^decision\/[a-z0-9][a-z0-9._-]{0,90}$/.test(decision.alias) :
+      !validModelRouting(provider, model, chat?.routingTarget) ||
       (providerCatalog[provider].routingTarget && (!chat || chat.inputRate <= 0n || chat.outputRate <= 0n))) {
     throw new RangeError("Invalid model routing");
   }
@@ -405,9 +413,9 @@ async function saveModel(pool: Pool, scope: { project: string } | { workspace: s
     if (!project) await lockWorkspace(client, workspace);
     const { rows: models } = await client.query<{ id: string; connection_id: string; is_default: boolean; alias: string; qualified_only: boolean }>(`
       SELECT id,connection_id,is_default,alias,qualified_only FROM project_models
-      WHERE workspace_id=$1 AND project_id IS NOT DISTINCT FROM $2 AND provider=$3
+      WHERE workspace_id=$1 AND project_id IS NOT DISTINCT FROM $2 AND provider=$3 AND capability=$4
       ORDER BY is_default DESC,id
-    `, [workspace, projectId, provider]);
+    `, [workspace, projectId, provider, capability]);
     const existing = models.find(({ id }) => id === modelId);
     if (modelId && !existing) throw new ConsoleNotFound();
     const qualifiedOnly = existing?.qualified_only ?? (chat !== null && (!project || form.alias === undefined));
@@ -489,7 +497,7 @@ async function saveModel(pool: Pool, scope: { project: string } | { workspace: s
     `, [
       id, workspace, projectId, connection, alias, model, form.priceVersion,
       provider === "openai-chatgpt" ? false : existing?.is_default ?? !hasDefault, capability, provider,
-      chat?.inputRate, chat?.outputRate, chat?.cachedInputRate, chat?.contextLimit, chat?.outputLimit,
+      billing?.inputRate, billing?.outputRate, billing?.cachedInputRate, billing?.contextLimit, billing?.outputLimit,
       "unitRate" in form ? form.unitRate : null, voice?.voiceId, voice?.voiceAlias, voice?.maxTextLength, voice?.maxUnitsPerByte,
       chat?.routingTarget ?? null, qualifiedOnly,
     ]);

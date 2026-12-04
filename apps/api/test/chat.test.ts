@@ -16,6 +16,7 @@ import { createApp } from "../src/app.js";
 import { migrate, provision } from "../src/bootstrap.js";
 import { builtinProviders } from "../src/providers/registry.js";
 import { openRouterProvider } from "../src/providers/openrouter.js";
+import { decisionProvider } from "../src/providers/decisions.js";
 import { openCodeProvider } from "../src/providers/opencode.js";
 import { mistralProvider } from "../src/providers/mistral.js";
 import { directChatProvider } from "../src/providers/direct-chat.js";
@@ -517,6 +518,109 @@ async function fixture(t: TestContext, fetch: ProviderFetch, budgets: {
   }
   return { app, pool, project, makeProject, endpoint, encryptionKey };
 }
+
+test("Jev uses project-scoped decision routes, bounds concurrent spend, and preserves each provider's metering", options, async (t) => {
+  const questions = {
+    billing: { type: "noul", instructions: "Is this about billing?" },
+    team: { type: "choice", criteria: { support: "Support", accounts: "Accounts" } },
+    urgency: { type: "score", criteria: ["Can wait", "Immediate"] },
+  };
+  const payload = { state: { message: "I was billed twice" }, questions };
+  const answers = {
+    billing: { type: "noul", noul: 0.95 },
+    team: { type: "choice", choice: "accounts", probabilities: { support: 0.1, accounts: 0.9 }, confidence: 0.8 },
+    urgency: { type: "score", score: 0.3, legend: { 0: "Can wait", 1: "Immediate" }, probabilities: { 0: 0.7, 1: 0.3 } },
+  };
+  let enter!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => { enter = resolve; });
+  const upstreamPending = new Promise<void>((resolve) => { release = resolve; });
+  let directCalls = 0;
+  let routedCalls = 0;
+  let omitCost = false;
+  const mock: typeof fetch = async (target, init) => {
+    const request = new Request(target, init);
+    assert.equal(request.redirect, "error");
+    const body = await request.json();
+    if (request.url === "https://api.typesafe.ai/v1/systemone") {
+      directCalls++;
+      assert.equal(request.headers.get("authorization"), "Bearer fixture-typesafe-key");
+      assert.deepEqual(body, { ...payload, model: "jev-1.14.0" });
+      enter();
+      await upstreamPending;
+      return Response.json({ model: "jev-1.14.0", usage: { input_tokens: 120, output_tokens: 12 }, answers });
+    }
+    routedCalls++;
+    assert.equal(request.url, "https://openrouter.ai/api/alpha/decisions");
+    assert.equal(request.headers.get("authorization"), "Bearer fixture-router-key");
+    assert.deepEqual(body, {
+      ...payload, model: "typesafe/jev-1.14", provider: {
+        only: ["typesafe"], allow_fallbacks: false, data_collection: "deny",
+        max_price: { prompt: "0.042000", completion: "0", request: "0", image: "0", audio: "0" },
+      },
+    });
+    return Response.json({ id: "gen-dec-fixture", model: "typesafe/jev-1.14-20261014", answers,
+      usage: { input_tokens: 120, output_tokens: 12, input_tokens_details: { cached_tokens: 10 },
+        ...(omitCost ? {} : { cost: 0.0000075 }) },
+    });
+  };
+  const providers = new Map(builtinProviders());
+  providers.set("typesafe", { decision: decisionProvider("typesafe", mock) });
+  providers.set("openrouter", openRouterProvider(mock));
+  const f = await fixture(t, mock, { project: 13_000n, workspace: 13_000n }, providers);
+  const { projectId, projectKey } = f.project;
+  const other = await f.makeProject();
+  const direct = await saveCompanyConnection(f.pool, projectId, f.encryptionKey,
+    { provider: "typesafe", name: "TypeSafe", providerKey: "fixture-typesafe-key" });
+  const router = await saveCompanyConnection(f.pool, projectId, f.encryptionKey,
+    { provider: "openrouter", name: "OpenRouter", providerKey: "fixture-router-key" });
+  const common = { modelId: null, providerKey: null, priceVersion: "fixture", inputRate: 42_000n };
+  await saveCompanyModel(f.pool, projectId, undefined, {
+    ...common, capability: "decision", provider: "typesafe", model: "jev-1.14.0", alias: "decision/primary", connectionId: direct,
+  });
+  await saveCompanyModel(f.pool, projectId, undefined, {
+    ...common, capability: "decision", provider: "openrouter", model: "typesafe/jev-1.14", alias: "decision/routed", connectionId: router,
+  });
+  assert.equal((await f.endpoint("GET", "/openapi.json")).json().paths["/v1/decisions"].post.responses["200"]
+    .content["application/json"].schema.required.includes("answers"), true);
+  const models = (await f.endpoint("GET", "/v1/models")).json().data;
+  assert.ok(models.some((model: { id: string; capability: string; is_default: boolean; available: boolean }) =>
+    model.id === "decision/primary" && model.capability === "decision" && model.is_default && model.available));
+  assert.equal((await f.endpoint("POST", "/v1/decisions", other.projectKey, payload)).statusCode, 404);
+  assert.equal((await f.endpoint("POST", "/v1/decisions", projectKey, { ...payload, model: "chat/primary" })).statusCode, 404);
+  assert.equal((await f.endpoint("POST", "/v1/chat/completions", projectKey, { ...call, model: "decision/primary" })).statusCode, 404);
+  assert.equal((await f.endpoint("POST", "/v1/decisions", projectKey, { ...payload, stream: true })).statusCode, 400);
+
+  const routed = { ...payload, model: "decision/routed" };
+  const pending = f.endpoint("POST", "/v1/decisions", projectKey, payload);
+  try {
+    await Promise.race([entered, pending.then((response) => assert.fail(response.body))]);
+    assert.equal((await f.endpoint("POST", "/v1/decisions", projectKey, routed)).statusCode, 402);
+  } finally {
+    release();
+  }
+  const result = await pending;
+  assert.equal(result.statusCode, 200, result.body);
+  assert.deepEqual(result.json(), {
+    model: "jev-1.14.0", answers, usage: { input_tokens: 120, output_tokens: 12, cached_input_tokens: null },
+  });
+  const routedResult = await f.endpoint("POST", "/v1/decisions", projectKey, routed);
+  assert.equal(routedResult.statusCode, 200, routedResult.body);
+  assert.equal(routedResult.json().usage.cached_input_tokens, 10);
+  omitCost = true;
+  assert.equal((await f.endpoint("POST", "/v1/decisions", projectKey, routed)).statusCode, 200);
+  assert.equal((await f.endpoint("POST", "/v1/decisions", projectKey, routed)).statusCode, 402);
+
+  const ledger = (await f.endpoint("GET", "/v1/usage")).json().data;
+  assert.deepEqual(ledger.map((row: { capability: string; state: string; calculated_microusd: string; confirmed_microusd: string | null }) =>
+    [row.capability, row.state, row.calculated_microusd, row.confirmed_microusd]), [
+    ["decision", "unconfirmed", "6", null], ["decision", "settled", "6", "8"], ["decision", "settled", "6", null],
+  ]);
+  assert.equal(ledger[1].connection_id, router);
+  assert.equal(ledger[1].reported_model, "typesafe/jev-1.14-20261014");
+  assert.equal(directCalls, 1);
+  assert.equal(routedCalls, 2);
+});
 
 test("existing model IDs gain a preferred ID only when it resolves to the same connection", options, async (t) => {
   const f = await fixture(t, async () => { throw new Error("Unexpected generation"); }, { beforePreferredIds: true });

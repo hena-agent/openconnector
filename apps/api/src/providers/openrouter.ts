@@ -5,6 +5,7 @@ import type { Route } from "../store.js";
 import { validModelRouting } from "./catalog.js";
 import type { ProviderAdapter } from "./contracts.js";
 import { compatibleClient, upstreamFailure } from "./openai.js";
+import { decisionProvider } from "./decisions.js";
 
 function usd(micros: bigint) {
   return `${micros / 1_000_000n}.${(micros % 1_000_000n).toString().padStart(6, "0")}`;
@@ -38,7 +39,7 @@ function metering(raw: OpenAI.CompletionUsage | OpenAI.Responses.ResponseUsage |
 
 export function openRouterProvider(request?: typeof fetch): ProviderAdapter {
   const clientFor = (key: string) => compatibleClient(key, "https://openrouter.ai/api/v1", request);
-  return { text: {
+  return { decision: decisionProvider("openrouter", request), text: {
     failure: upstreamFailure,
     chat: {
       streaming: true, tools: true,

@@ -26,6 +26,19 @@ OpenAI 호환은 **앱과 게이트웨이 사이의 계약**이다. 게이트웨
 
 두 텍스트 경로의 JSON·SSE, Chat Completions 함수 도구 스트리밍과 비용 처리를 모의 응답으로 검증했다. 모델별 실제 기능·가격 및 실청구는 아직 검증하지 않았다. `strict: true` 함수 도구와 스트림 난독화는 허용하지 않으며, OpenCode 커스텀 플러그인은 도입하지 않는다.
 
+## TypeSafe Jev
+
+`POST /v1/decisions`는 프로젝트 키로 텍스트나 구조화된 텍스트에 대한 `choice`, `noul`, `score` 질문을 평가한다. 응답의 `answers`는 질문 이름으로 조회하며, 공급자가 질문을 거절하면 해당 답변은 `type: "refusal"`로 표시된다. 이미지·`box`, 스트리밍, TypeSafe SDK의 `/v1/systemone` 경로는 지원하지 않는다.
+
+| 콘솔의 판단 공급자 | 등록 모델 | 공급자 경로 |
+| --- | --- | --- |
+| TypeSafe | `jev-1.14.0` | [TypeSafe System One](https://docs.typesafe.ai/api)의 `/v1/systemone` |
+| OpenRouter | `typesafe/jev-1.14` | [OpenRouter Decisions](https://openrouter.ai/docs/guides/community/jev)의 `/api/alpha/decisions` |
+
+OpenRouter는 텍스트에 쓰는 회사 연결을 재사용할 수 있다. 판단 요청은 TypeSafe에만 라우팅하고, 다른 모델이나 결제 계정으로 재시도하지 않는다. OpenRouter에서 BYOK를 사용하지 않는 워크스페이스 키를 사용한다.
+
+워크스페이스와 프로젝트의 월 예산을 모두 확인하고, 등록 단가와 각 경로의 입력 토큰 상한을 기준으로 최대 비용을 예약한다. 두 연결 모두 입력·출력 토큰을 기록한다. TypeSafe는 등록 단가로 정산하고, OpenRouter는 공급자가 보고한 청구액을 별도로 기록한다. OpenRouter가 정상 청구액을 제공하지 않으면 예약을 유지한다.
+
 ## Anthropic과 Gemini
 
 | 공급자 | 인증 | `/v1/chat/completions` 및 `/v1/responses` |

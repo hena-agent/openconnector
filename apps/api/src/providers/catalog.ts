@@ -13,10 +13,27 @@ export const providerCatalog = {
   "openai-chatgpt": { id: "openai-chatgpt", name: "OpenAI · ChatGPT OAuth", capability: "chat", prefix: "chat", pricing: "https://chatgpt.com/settings/usage", byok: false, routingTarget: false },
   seedream: { id: "seedream", name: "Seedream", capability: "image", prefix: "image", pricing: "https://docs.byteplus.com/en/docs/modelark/model-pricing", byok: true, routingTarget: false },
   elevenlabs: { id: "elevenlabs", name: "ElevenLabs", capability: "speech", prefix: "voice", pricing: "https://elevenlabs.io/pricing/api", byok: true, routingTarget: false },
+  typesafe: { id: "typesafe", name: "TypeSafe", capability: "decision", prefix: "decision", pricing: "https://docs.typesafe.ai/models", byok: false, routingTarget: false },
 } as const;
 
 export type ProviderId = keyof typeof providerCatalog;
 export type ChatProviderId = Extract<typeof providerCatalog[ProviderId], { capability: "chat" }>["id"];
+export type Capability = typeof providerCatalog[ProviderId]["capability"];
+
+export const decisionModels = {
+  typesafe: { model: "jev-1.14.0", contextLimit: 65_536, pricing: providerCatalog.typesafe.pricing },
+  openrouter: { model: "typesafe/jev-1.14", contextLimit: 262_144, pricing: "https://openrouter.ai/typesafe/jev-1.14" },
+} as const;
+export type DecisionProviderId = keyof typeof decisionModels;
+export const jevInputRate = 42_000n; // USD micros per million input tokens
+
+export function isDecisionProvider(provider: ProviderId): provider is DecisionProviderId {
+  return Object.hasOwn(decisionModels, provider);
+}
+
+export function supportsCapability(provider: ProviderId, capability: Capability) {
+  return capability === "decision" ? isDecisionProvider(provider) : providerCatalog[provider].capability === capability;
+}
 
 export function qualifiedTextModelId(provider: ProviderId, model: string) {
   const publicId = provider === "openai-chatgpt" ? "openai" : provider === "gemini" ? "google" : provider;

@@ -10,6 +10,7 @@ import type { TokenUsage } from "./money.js";
 import type { AssetStore } from "./media/assets.js";
 import { registerMediaRoutes } from "./media/routes.js";
 import { defaultProviders } from "./providers/registry.js";
+import { decisionBody, decisionResponse, type DecisionRequest } from "./providers/decision-schemas.js";
 import type { ChatProtocol, ProviderRegistry, ResponsesProtocol, TextBinding, TextEvent, TextFailureMapper, TextRequestContext } from "./providers/contracts.js";
 import { chatBody, maxTextBodyBytes, responseIdParams, responsesBody } from "./providers/openai-schemas.js";
 import type { ChatParameters, ChatRequest, ResponsesParameters, ResponsesRequest } from "./providers/openai-schemas.js";
@@ -157,7 +158,8 @@ export async function createApp(options: AppOptions) {
         const supported = row.capability === "chat" ? Boolean(
           (adapter?.text?.chat && !adapter.text.chat.projectError?.(auth.project_id)) ||
           (adapter?.text?.responses && !adapter.text.responses.projectError?.(auth.project_id)))
-          : row.capability === "image" ? Boolean(adapter?.image) : row.capability === "speech" && Boolean(adapter?.speech);
+           : row.capability === "image" ? Boolean(adapter?.image)
+           : row.capability === "decision" ? Boolean(adapter?.decision) : row.capability === "speech" && Boolean(adapter?.speech);
         const preferred = row.qualified_alias ?? row.alias;
         const ids = [preferred, row.alias];
         if (!row.qualified_only && row.provider !== "openai-chatgpt") ids.push(row.provider_model);
@@ -177,6 +179,27 @@ export async function createApp(options: AppOptions) {
     const auth = await getAuth(request, reply);
     if (!auth) return;
     return { object: "list", data: await recentUsage(pool, auth) };
+  });
+
+  app.post<{ Body: DecisionRequest }>("/v1/decisions", {
+    schema: {
+      ...secured,
+      description: "Evaluate named questions against text or structured text. Supports choice, noul (probability of yes), and score. Omit model to use the project's decision default.",
+      body: decisionBody,
+      response: { ...errorResponses, ...budgetResponse, 413: errorSchema, 415: errorSchema, 200: decisionResponse },
+    },
+  }, async (request, reply) => {
+    const auth = await getAuth(request, reply);
+    if (!auth) return;
+    const route = await findRoute(pool, auth, request.body.model, "decision");
+    if (!route) return failure(reply, 404, "model_not_found", "No matching decision model is enabled for this project.");
+    const binding = providers.get(route.provider)?.decision;
+    if (!binding) throw new ConnectionUnavailable();
+    return withReservation(auth, route, 0, reply, binding, {}, async (adapter, id, signal) =>
+      completeText(binding.failure, route, id, pool, reply, signal, () => adapter.complete(request.body, signal),
+        async (data) => data === null
+          ? failure(reply, 502, "invalid_provider_response", "The provider returned an invalid decision response.") : undefined),
+    "decision");
   });
 
   app.post<{ Body: ChatRequest }>("/v1/chat/completions", {
@@ -223,7 +246,7 @@ export async function createApp(options: AppOptions) {
       return failure(reply, 400, "unsupported_feature", "This model does not support an option in the request.");
     }
     const reservedOutput = text.chat.reservationOutput?.(route, maxOutput) ?? maxOutput;
-    return withTextReservation(auth, route, reservedOutput, reply, text.chat, textContext(request), async (adapter, id, signal) => {
+    return withReservation(auth, route, reservedOutput, reply, text.chat, textContext(request), async (adapter, id, signal) => {
       if (body.stream) return handleChatStream(adapter, text.failure, route, id, providerBody, body, pool, reply, request, signal);
       return completeText(text.failure, route, id, pool, reply, signal, () => adapter.complete(providerBody, signal));
     });
@@ -287,7 +310,7 @@ export async function createApp(options: AppOptions) {
       return failure(reply, 400, "unsupported_feature", "This model does not support an option in the request.");
     }
     const reservedOutput = text.responses.reservationOutput?.(route, maxOutput) ?? maxOutput;
-    return withTextReservation(auth, route, reservedOutput, reply, text.responses, textContext(request), async (adapter, id, signal) => {
+    return withReservation(auth, route, reservedOutput, reply, text.responses, textContext(request), async (adapter, id, signal) => {
       const present = (data: OpenAI.Responses.Response) => ({
         ...safeResponse(data), ...(stored ? { id: `resp_${id.replaceAll("-", "")}` } : {}),
         store: stored, previous_response_id: previous_response_id ?? null,
@@ -334,15 +357,16 @@ export async function createApp(options: AppOptions) {
     return { id, object: "response", deleted: true };
   });
 
-  async function withTextReservation<Protocol, Input>(
+  async function withReservation<Protocol>(
     auth: ProjectAuth, route: Route, maxOutput: number, reply: FastifyReply,
-    binding: TextBinding<Protocol, Input>, context: TextRequestContext,
+    binding: Pick<TextBinding<Protocol, never>, "connect" | "contextError" | "projectError">, context: TextRequestContext,
     generate: (adapter: Protocol, id: string, signal: AbortSignal) => Promise<unknown>,
+    capability: "chat" | "decision" = "chat",
   ) {
     const contextError = binding.contextError?.(context) ?? binding.projectError?.(route.projectId);
     if (contextError) return failure(reply, contextError.status, contextError.code, contextError.message);
     const ledgerId = crypto.randomUUID();
-    await reserve(pool, auth, ledgerId, route, maxOutput, Boolean(options.byokReader));
+    await reserve(pool, auth, ledgerId, route, maxOutput, Boolean(options.byokReader), capability);
     reply.header("x-connector-request-id", ledgerId);
     const abort = new AbortController();
     const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)]);
