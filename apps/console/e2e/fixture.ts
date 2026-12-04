@@ -46,15 +46,19 @@ function probeConsole(port: number, host: string, basePath: string) {
 export const test = base.extend<{
   localOAuthPreview: boolean;
   consoleAuthMode: "legacy" | "invite" | "local";
+  publicSignup: boolean;
   connector: { consoleURL: string; gatewayURL: string; token: string;
     activity: () => Promise<{ providerCalls: number; requests: number; jobs: number; storageChecks: number }>;
     seedTeam: (ownerEmail: string) => Promise<{ workspace: string; project: string; otherProject: string }>;
+    memberWorkspaces: (email: string) => Promise<{ id: string; budget: string; role: string }[]>;
+    exhaustSignupMail: () => Promise<void>;
     mail: () => Promise<{ to: string; text: string }[]>;
     seedUsage: () => Promise<{ projectId: string; unconfirmedId: string; notSentId: string; otherId: string }> };
 }>({
   localOAuthPreview: [true, { option: true }],
   consoleAuthMode: ["legacy", { option: true }],
-  connector: async ({ localOAuthPreview, consoleAuthMode }, use, testInfo) => {
+  publicSignup: [false, { option: true }],
+  connector: async ({ localOAuthPreview, consoleAuthMode, publicSignup }, use, testInfo) => {
     assert.ok(database, "Set TEST_DATABASE_URL to a PostgreSQL test database");
     const schema = `test_console_browser_${randomBytes(8).toString("hex")}`;
     const admin = new pg.Pool({ connectionString: database, connectionTimeoutMillis: 3000 });
@@ -100,6 +104,7 @@ export const test = base.extend<{
         env: {
           ...process.env, ADMIN_DATABASE_URL: isolated.href, ADMIN_PORT: String(port),
           ADMIN_ORIGIN: "", ADMIN_ACCESS_PROXY_SECRET: "", ADMIN_AUTH_MODE: consoleAuthMode,
+          ADMIN_ALLOW_SIGNUP: String(publicSignup),
           ADMIN_AUTH_SECRET: randomBytes(32).toString("hex"), ADMIN_MAIL_FROM: "auth@example.test",
           ADMIN_RESEND_API_KEY: "fixture", ADMIN_MAIL_SMTP_URL: "", TEST_CONSOLE_MAILBOX: mailbox,
           ADMIN_BIND: localOAuthPreview ? "127.0.0.1" : "0.0.0.0",
@@ -156,6 +161,17 @@ export const test = base.extend<{
           [project, workspace, otherProject, otherWorkspace]);
           await pool.query("INSERT INTO console_workspace_invitations (workspace_id,email,role) VALUES ($1,$2,'owner')", [workspace, ownerEmail]);
           return { workspace, project, otherProject };
+        },
+        memberWorkspaces: async (email) => {
+          const { rows } = await pool.query<{ id: string; budget: string; role: string }>(`
+            SELECT w.id,w.monthly_budget_microusd AS budget,m.role
+            FROM console_users u JOIN console_workspace_members m ON m.user_id=u.id
+            JOIN workspaces w ON w.id=m.workspace_id WHERE u.email=$1`, [email]);
+          return rows;
+        },
+        exhaustSignupMail: async () => {
+          await pool.query(`INSERT INTO console_mail_daily (day,purpose,sends)
+            VALUES ((now() AT TIME ZONE 'UTC')::date,'signup',30)`);
         },
         seedUsage: async () => {
           const config = { encryptionKey, providerKey, providerModel: model, alias: "chat/primary", priceVersion: "fixture-v1",

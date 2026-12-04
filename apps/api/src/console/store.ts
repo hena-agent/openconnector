@@ -7,8 +7,9 @@ import { insertCompanyConnection } from "../company-connections.js";
 import { decisionModels, jevInputRate, providerCatalog, qualifiedTextModelId, supportsWorkloadIdentity, validModelRouting, validProviderApiKey, workloadProfileName, type AuthMode, type Capability, type ChatProviderId, type DecisionProviderId } from "../providers/catalog.js";
 import { lockWorkspace, recentUsage, transaction } from "../store.js";
 import type { UsageFilter } from "../store.js";
-export type { UsageFilter } from "../store.js";
 import type { Pricing } from "../money.js";
+
+export { transaction, type UsageFilter } from "../store.js";
 
 type Action = "byok_connected" | "byok_rotated" | "byok_revoked" | "company_selected" | "key_issued" |
   "key_revoked" | "project_budget_changed" | "workspace_budget_changed" | "project_created" | "project_renamed" |
@@ -351,7 +352,7 @@ export async function projectDetails(pool: Pool, id: string, usageFilter?: Usage
   return { project, routes: routes.rows, keys: keys.rows, spend: spend.rows[0], usage, audit: auditTrail.rows };
 }
 
-export async function createProject(pool: Pool, name: string, parent: string | null) {
+export async function createProject(pool: Pool, name: string, parent: string | null, budget = 10_000_000n) {
   const id = randomUUID();
   const workspace = parent ?? randomUUID();
   await transaction(pool, async (client) => {
@@ -361,7 +362,7 @@ export async function createProject(pool: Pool, name: string, parent: string | n
     } else {
       await insertWorkspace(client, workspace);
     }
-    await client.query("INSERT INTO projects (id,workspace_id,monthly_budget_microusd,name) VALUES ($1,$2,10000000,$3)", [id, workspace, name]);
+    await client.query("INSERT INTO projects (id,workspace_id,monthly_budget_microusd,name) VALUES ($1,$2,$3,$4)", [id, workspace, budget, name]);
     await audit(client, id, "project_created", id);
   });
   return id;

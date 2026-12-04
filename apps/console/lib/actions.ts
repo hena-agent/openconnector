@@ -14,7 +14,7 @@ import { decisionModels, isDecisionProvider, isProviderId, providerCatalog, supp
 import { verifyProviderApiKey } from "@connector/api/verify-api-key";
 import { isCapability, isLocale, url, workspaceConnectionsUrl, type Locale, type Section } from "./locale";
 import { activeSessionId, adminKey, companyKey, db, endSession, inviteMode, requireScope, requireSession, signIn, validId, vault } from "./server";
-import { emailAddress, sendLoginLink } from "./auth";
+import { emailAddress, sendLoginLink, signupEnabled } from "./auth";
 import { DeviceLoginUnavailable, pollChatgptDevice, startChatgpt, startChatgptDevice, startWorkspaceChatgptDevice } from "./chatgpt";
 import { disconnectChatgpt, disconnectWorkspaceChatgpt } from "@connector/api/chatgpt-connections";
 
@@ -120,6 +120,15 @@ export async function login(locale: Locale, form: FormData) {
   const error = await signIn(String(form.get("token") ?? ""));
   redirect(error ? `/${next}/login?error=${error}` : `/${next}`);
 }
+export async function signup(locale: Locale, form: FormData) {
+  const next = localeOf(locale);
+  if (!signupEnabled()) notFound();
+  const email = emailAddress(form.get("email"));
+  if (!email) redirect(`/${next}/signup?error=invalid`);
+  try { await sendLoginLink(db(), next, email, true); }
+  catch { console.error("Console signup email could not be sent"); }
+  redirect(`/${next}/signup?notice=signup-link`);
+}
 export async function logout(locale: Locale) {
   await endSession();
   redirect(`/${localeOf(locale)}/login`);
@@ -216,11 +225,13 @@ export async function addProject(locale: Locale, form: FormData) {
     const parent = field(form, "workspace");
     if (inviteMode() && parent === "new") throw new Invalid();
     if (parent !== "new") await requireScope(locale, { workspace: id(parent) }, "write");
-    project = await createProject(db(), name(field(form, "name")), parent === "new" ? null : id(parent));
+    project = await createProject(db(), name(field(form, "name")), parent === "new" ? null : id(parent),
+      inviteMode() ? 0n : undefined);
   } catch (error) {
     redirect(`${url(locale, "projects")}?error=${reason(error)}`);
   }
   revalidatePath(`/${locale}/projects`);
+  if (inviteMode()) redirect(url(locale, "overview", project));
   const selected = form.get("provider");
   const outcome = new URLSearchParams({ notice: "project-created" });
   if (typeof selected === "string" && isProviderId(selected)) {

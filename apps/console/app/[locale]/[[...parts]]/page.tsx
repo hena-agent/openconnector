@@ -7,7 +7,7 @@ import type { Section } from "../../../lib/locale";
 import { readUsageFilter } from "../../../lib/usage";
 import { localOAuthPreview } from "../../../lib/origin";
 import { chatgptInventory, chatgptWorkspaceInventory } from "@connector/api/chatgpt-connections";
-import { consoleHref } from "../../../lib/auth";
+import { consoleHref, signupEnabled } from "../../../lib/auth";
 import { pendingInvitations, workspaceTeam } from "../../../lib/members";
 import { ConfirmLogin } from "../../../components/confirm-login";
 import { Invitations, Team } from "../../../components/members";
@@ -27,10 +27,12 @@ export default async function Page({ params, searchParams }: {
   if (hosted && group === "verify" && parts.length === 1) {
     return <ConfirmLogin locale={locale} endpoint={consoleHref("/api/auth/confirm")} />;
   }
-  if (group === "login" && parts.length === 1) {
+  if ((group === "login" || group === "signup") && parts.length === 1) {
+    const registering = group === "signup";
+    if (registering && !signupEnabled()) notFound();
     if (await authenticated()) redirect(`/${locale}`);
     if (accessOnly() || localMode()) notFound();
-    return <Login locale={locale} error={one(query.error)} notice={one(query.notice)} />;
+    return <Login locale={locale} error={one(query.error)} notice={one(query.notice)} registering={registering} />;
   }
   await requireSession(locale);
   const session = await userSession();

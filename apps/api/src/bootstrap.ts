@@ -21,6 +21,24 @@ export async function migrate(pool: Pool, directory = new URL("../migrations/", 
   });
 }
 
+export async function grantConsoleAuth(pool: Pool, consolePool: Pool, signup: boolean) {
+  const { rows: [consoleDb] } = await consolePool.query<{ role: string; database: string; schema: string }>(
+    'SELECT current_user AS role,current_database() AS database,current_schema() AS schema');
+  await transaction(pool, async client => {
+    const { rows: [target] } = await client.query<{ matches: boolean; role: string; schema: string }>(
+      `SELECT current_database()=$1 AND current_schema()=$2 AS matches,
+        quote_ident($3) AS role,quote_ident($2) AS schema`, [consoleDb.database, consoleDb.schema, consoleDb.role]);
+    if (!target.matches) throw new Error("Console and migration connections must use the same database and schema");
+    const tables = ["console_users", "console_sessions", "console_accounts", "console_verifications",
+      "console_workspace_members", "console_workspace_invitations", "console_login_requests"];
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${tables.map(table => `${target.schema}.${table}`).join(", ")} TO ${target.role}`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE ON ${target.schema}.console_mail_daily TO ${target.role}`);
+    if (signup) {
+      await client.query(`GRANT INSERT (id,monthly_budget_microusd) ON ${target.schema}.workspaces TO ${target.role}`);
+    }
+  });
+}
+
 export interface ProvisionOptions extends Pricing {
   encryptionKey: Buffer;
   providerKey: string;

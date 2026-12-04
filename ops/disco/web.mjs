@@ -102,6 +102,7 @@ if (adminEnabled) {
     ADMIN_GATEWAY_ORIGIN: process.env.ADMIN_GATEWAY_ORIGIN ?? `${adminOrigin}/api`,
     CONNECTOR_ADMIN_TOKEN: adminToken,
     ADMIN_AUTH_MODE: process.env.ADMIN_AUTH_MODE,
+    ADMIN_ALLOW_SIGNUP: process.env.ADMIN_ALLOW_SIGNUP,
     ADMIN_AUTH_SECRET: process.env.ADMIN_AUTH_SECRET,
     ADMIN_MAIL_FROM: process.env.ADMIN_MAIL_FROM,
     ADMIN_MAIL_SMTP_URL: process.env.ADMIN_MAIL_SMTP_URL,

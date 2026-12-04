@@ -1,7 +1,7 @@
 "use server";
 
 import { notFound, redirect } from "next/navigation";
-import { consoleHref, emailAddress, sendConsoleMail } from "./auth";
+import { consoleHref, emailAddress, sendInvitationMail } from "./auth";
 import { isLocale, words, type Locale } from "./locale";
 import { db, userSession, validId } from "./server";
 
@@ -42,7 +42,7 @@ export async function inviteMember(locale: Locale, workspace: string, form: Form
   if (!invitation.rowCount) redirect(`${path}?error=invite`);
   const t = words(locale);
   try {
-    await sendConsoleMail(email, t("OpenConnector 팀 초대", "OpenConnector team invitation"),
+    await sendInvitationMail(db(), email, t("OpenConnector 팀 초대", "OpenConnector team invitation"),
       `${t("초대받은 이메일로 로그인한 다음 초대를 수락하세요.", "Sign in with the invited email, then accept your invitation.")}\n\n${consoleHref(`/${locale}/login`)}`);
   } catch { redirect(`${path}?error=mail`); }
   redirect(`${path}?notice=invited`);
