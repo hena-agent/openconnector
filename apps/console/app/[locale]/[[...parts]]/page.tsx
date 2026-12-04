@@ -48,7 +48,7 @@ export default async function Page({ params, searchParams }: {
   }
   if (hosted && group === "workspaces" && id && validId(id) && view === "members" && parts.length === 3) {
     await requireScope(locale, { workspace: id }, "owner");
-    return <Shell locale={locale} active="providers" projects={projects ?? []} workspace={id}>
+    return <Shell locale={locale} active="providers" projects={projects ?? []} workspace={id} canManageProviders>
       <Team locale={locale} workspace={id} team={await workspaceTeam(id)} error={one(query.error)} notice={one(query.notice)} />
     </Shell>;
   }
@@ -77,7 +77,8 @@ export default async function Page({ params, searchParams }: {
     const workspace = workspaces.find((id) => id === query.workspace);
     const shown = hosted && workspace ? projects.filter(p => p.workspace_id === workspace) : projects;
     const writable = roles && workspaces.filter(workspace => roles.get(workspace) !== "viewer");
-    return <Shell locale={locale} active="projects" projects={projects} workspace={workspace}>
+    return <Shell locale={locale} active="projects" projects={projects} workspace={workspace}
+      canManageProviders={!hosted || Boolean(workspace && roles?.get(workspace) === "owner")}>
       {flash}<Projects locale={locale} projects={shown} workspaces={workspaces} workspace={workspace} writable={writable} provider={one(query.provider)} create={query.create === "1" || !!query.provider} />
     </Shell>;
   }
@@ -87,14 +88,13 @@ export default async function Page({ params, searchParams }: {
     </Shell>;
   }
   if (group === "workspaces" && id && validId(id) && view === "connections" && parts.length === 3) {
-    if (hosted) notFound();
-    if (!(await listWorkspaces(db())).includes(id)) notFound();
+    if (hosted ? roles?.get(id) !== "owner" : !(await listWorkspaces(db())).includes(id)) notFound();
     const provider = query.provider === "openai" && query.auth === "chatgpt" ? "openai-chatgpt" : one(query.provider);
     const [workspaceConnections, routes, planModels] = await Promise.all([
       listWorkspaceConnections(db(), id), listWorkspaceModels(db(), id),
       provider === "openai-chatgpt" ? chatgptWorkspaceInventory(db(), id).catch(() => []) : Promise.resolve([]),
     ]);
-    return <Shell locale={locale} active="providers" workspace={id} projects={projects}>
+    return <Shell locale={locale} active="providers" workspace={id} projects={projects} canManageProviders>
       {flash}<Routing locale={locale} workspace={id} projects={projects.filter((project) => project.workspace_id === id)}
         routes={routes} selected={provider} type={one(query.type)} model={one(query.model)}
         allowChatgpt localChatgpt={localOAuthPreview()} chatgpt={provider === "openai-chatgpt"}
@@ -107,7 +107,8 @@ export default async function Page({ params, searchParams }: {
   const section: Section = view as Section ?? "overview";
   const role = roles && roles.get(projects.find(project => project.id === id)?.workspace_id ?? "");
   const canWrite = !hosted || role === "owner" || role === "admin";
-  if (hosted && (!role || section === "providers" || (section === "keys" && !canWrite))) notFound();
+  const owner = !hosted || role === "owner";
+  if (hosted && (!role || (section === "providers" && !owner) || (section === "keys" && !canWrite))) notFound();
   const filters = section === "usage" ? readUsageFilter(query) : {};
   let details: Awaited<ReturnType<typeof projectDetails>>;
   try { details = await projectDetails(db(), id, filters); }
@@ -120,14 +121,14 @@ export default async function Page({ params, searchParams }: {
     query.provider === "openai" && query.auth === "chatgpt" ||
     typeof query.model === "string" && details.routes.some((route) => route.id === query.model && route.provider === "openai-chatgpt"));
   const planModels = chatgpt ? await chatgptInventory(db(), id).catch(() => []) : [];
-  return <Shell locale={locale} active={section} project={id} projects={projects} canWrite={canWrite}>
+  return <Shell locale={locale} active={section} project={id} projects={projects} canWrite={canWrite} canManageProviders={owner}>
     {flash}
-    {section === "overview" && <Overview locale={locale} data={details} canWrite={canWrite} />}
+    {section === "overview" && <Overview locale={locale} data={details} canWrite={canWrite} canManageProviders={owner} />}
     {section === "providers" && <Routing locale={locale} routes={details.routes} workspace={details.project.workspace_id} project={id}
       connections={connections} workspaceConnections={workspaceConnections} company={company} byok={byok}
       type={one(query.type)} selected={one(query.provider)} model={one(query.model)} chatgpt={chatgpt} allowChatgpt
       localChatgpt={localOAuthPreview()} connection={one(query.connection)} planModels={planModels} />}
-    {section === "keys" && <Keys locale={locale} data={details} apiBase={configuredApiBase()} byok={byok} />}
-    {section === "usage" && <Usage locale={locale} data={details} filters={filters} projectBudget={!hosted || role === "owner"} workspaceBudget={!hosted} />}
+    {section === "keys" && <Keys locale={locale} data={details} apiBase={configuredApiBase()} byok={byok} canManageProviders={owner} />}
+    {section === "usage" && <Usage locale={locale} data={details} filters={filters} projectBudget={owner} workspaceBudget={owner} />}
   </Shell>;
 }
