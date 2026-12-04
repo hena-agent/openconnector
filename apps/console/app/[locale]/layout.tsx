@@ -3,6 +3,8 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { isLocale, words } from "../../lib/locale";
 import { DialogProvider } from "../../components/dialogs";
+import "@fontsource-variable/ibm-plex-sans";
+import "@fontsource-variable/noto-sans-kr";
 import "../styles.css";
 
 export const dynamic = "force-dynamic";

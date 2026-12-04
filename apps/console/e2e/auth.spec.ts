@@ -95,6 +95,15 @@ test.describe("local console", () => {
   test("opens a direct loopback console without a session cookie", async ({ connector, page, request }) => {
     await page.goto(`${connector.consoleURL}/en/login`);
     await expect(page.getByRole("heading", { name: "Create your first workspace" })).toBeVisible();
+    const icon = await page.locator('link[rel="icon"]').getAttribute("href");
+    const iconResponse = await request.get(new URL(icon!, page.url()).href, { maxRedirects: 0 });
+    expect(iconResponse.ok()).toBe(true);
+    expect(iconResponse.headers()["content-type"]).toContain("image/svg+xml");
+    expect(await page.evaluate(async () => {
+      const faces = await document.fonts.load('600 16px "IBM Plex Sans Variable"', "OpenConnector");
+      const korean = await document.fonts.load('600 16px "Noto Sans KR Variable"', "워크스페이스");
+      return faces.length > 0 && korean.length > 0;
+    })).toBe(true);
     expect(await page.context().cookies()).toEqual([]);
     const response = await request.get(`${connector.consoleURL.replace("connector.localhost", "127.0.0.1")}/en`,
       { headers: { host: "outside.example.test" }, maxRedirects: 0 });

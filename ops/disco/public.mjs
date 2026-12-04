@@ -14,6 +14,7 @@ const pages = new Map([
   ["/en/docs/ai-sdk", ["ai-sdk.en.html", "text/html; charset=utf-8"]],
   ["/en/docs/api", ["api.en.html", "text/html; charset=utf-8"]],
   ["/site.css", ["site.css", "text/css; charset=utf-8"]],
+  ["/favicon.svg", ["../apps/console/app/icon.svg", "image/svg+xml"]],
 ]);
 
 export async function servePublic(req, res) {
@@ -30,7 +31,7 @@ export async function servePublic(req, res) {
     const body = await readFile(fileURLToPath(new URL(page[0], publicDir)));
     res.writeHead(200, {
       "content-type": page[1],
-      "content-security-policy": "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+      "content-security-policy": "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
     });

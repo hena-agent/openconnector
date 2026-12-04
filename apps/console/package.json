@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "@connector/api": "workspace:*",
+    "@fontsource-variable/ibm-plex-sans": "^5.3.0",
+    "@fontsource-variable/noto-sans-kr": "^5.3.1",
     "@radix-ui/react-dropdown-menu": "^2.2.1",
     "@radix-ui/react-select": "^2.4.1",
     "better-auth": "^1.7.29",
