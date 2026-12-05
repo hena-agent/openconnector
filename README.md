@@ -43,7 +43,7 @@ Disco 마이그레이션은 `ADMIN_DATABASE_URL`로 접속하는 역할에 인�
 ```sh
 token=$(openssl rand -hex 32)
 digest=$(printf 'reset-password:%s' "$token" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
-disco run 'DATABASE_URL="${MIGRATION_DATABASE_URL:-$DATABASE_URL}" node apps/api/dist/src/cli.js console-recover owner@example.com '"$digest" \
+disco run 'sh -c '\''export DATABASE_URL="${MIGRATION_DATABASE_URL:-$DATABASE_URL}"; exec node apps/api/dist/src/cli.js console-recover "$1" "$2"'\'' sh owner@example.com '"$digest" \
   --project openconnector --service web
 printf 'https://connector.bvlt.run/console/ko/reset-password#%s\n' "$token"
 ```
