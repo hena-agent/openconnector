@@ -38,6 +38,20 @@ Disco 마이그레이션은 `ADMIN_DATABASE_URL`로 접속하는 역할에 인�
 
 로컬에서 초대를 시험할 때는 `pnpm dev:console`을 사용하고, `ADMIN_MAIL_SMTP_URL=smtp://127.0.0.1:1025`로 Mailpit에 연결합니다. SMTP 설정이 있으면 Resend보다 우선합니다.
 
+이메일 인증을 마친 사용자는 콘솔 상단 **계정**에서 비밀번호를 설정하고 이후 비밀번호로 로그인할 수 있습니다. 로그인 화면의 **비밀번호를 잊으셨나요?**에서 재설정 메일을 요청할 수 있습니다. 로그인 링크와 재설정 링크는 같은 발송 한도를 사용합니다.
+
+메일을 받지 못하는 기존 사용자의 신원을 운영자가 별도로 확인한 경우, 기존 계정에 10분짜리 일회성 재설정 링크를 발급할 수 있습니다. 아래 예시에서 원본 토큰은 로컬에만 두고, 해시만 Disco에 전달합니다.
+
+```sh
+token=$(openssl rand -hex 32)
+digest=$(printf 'reset-password:%s' "$token" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+disco run 'DATABASE_URL="${MIGRATION_DATABASE_URL:-$DATABASE_URL}" node apps/api/dist/src/cli.js console-recover owner@example.com '"$digest" \
+  --project openconnector --service web
+printf 'https://connector.bvlt.run/console/ko/reset-password#%s\n' "$token"
+```
+
+출력된 URL은 지정한 사용자에게만 전달합니다. 이 절차는 이메일을 인증하고 워크스페이스에 가입한 기존 계정에만 적용되며, 새 계정이나 멤버십을 만들지 않습니다.
+
 ## 로컬 실행
 
 Node.js 22+, `package.json`에 지정된 pnpm 버전, Docker Compose가 필요합니다.

@@ -1,5 +1,5 @@
 import "server-only";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { transaction } from "@connector/api/console-store";
 import { betterAuth } from "better-auth";
 import { magicLink } from "better-auth/plugins/magic-link";
@@ -12,6 +12,8 @@ import { words, type Locale } from "./locale";
 const basePath = () => process.env.CONNECTOR_CONSOLE_BASE_PATH ?? "";
 export const consoleHref = (path: string) => new URL(`${basePath()}${path}`, adminOrigin()).href;
 export const signupEnabled = () => process.env.ADMIN_AUTH_MODE === "invite" && process.env.ADMIN_ALLOW_SIGNUP === "true";
+export const minimumPasswordLength = 12;
+export const maximumPasswordLength = 128;
 export function emailAddress(value: unknown) {
   if (typeof value !== "string") return undefined;
   const email = value.trim().toLowerCase();
@@ -97,7 +99,22 @@ function createAuth(database: Pool) {
     user: { modelName: "console_users" },
     account: { modelName: "console_accounts" },
     session: { modelName: "console_sessions", expiresIn: 8 * 3600 },
-    verification: { modelName: "console_verifications" },
+    verification: { modelName: "console_verifications",
+      storeIdentifier: { default: "plain", overrides: { "reset-password:": "hashed" } } },
+    emailAndPassword: {
+      enabled: true, disableSignUp: true, requireEmailVerification: true,
+      minPasswordLength: minimumPasswordLength, maxPasswordLength: maximumPasswordLength,
+      resetPasswordTokenExpiresIn: 600, revokeSessionsOnPasswordReset: true,
+      async sendResetPassword({ user, token, url }) {
+        const callback = new URL(url).searchParams.get("callbackURL");
+        const locale = callback?.endsWith("/en/reset-password") ? "en" : "ko";
+        const t = words(locale);
+        const landing = new URL(consoleHref(`/${locale}/reset-password`));
+        landing.hash = token;
+        await sendConsoleMail(user.email, t("OpenConnector 비밀번호 재설정", "Reset your OpenConnector password"),
+          `${t("10분 안에 링크를 열어 비밀번호를 재설정하세요.", "Open this link within 10 minutes to reset your password.")}\n\n${landing.href}`);
+      },
+    },
     logger: { disabled: true },
     // Only the confirmation route calls this endpoint. Tokens have 256 bits of entropy
     // and are single-use; a proxy's missing IP must not create a shared login lockout.
@@ -138,4 +155,26 @@ export async function sendLoginLink(pool: Pool, locale: Locale, email: string, s
       body: { email, callbackURL: consoleHref(`/${locale}`), metadata: { locale } },
     });
   }
+}
+
+export async function sendResetLink(pool: Pool, locale: Locale, email: string) {
+  if (await reserveLoginMail(pool, email, false)) {
+    await consoleAuth(pool).api.requestPasswordReset({
+      headers: new Headers({ origin: adminOrigin().origin }),
+      body: { email, redirectTo: consoleHref(`/${locale}/reset-password`) },
+    });
+  }
+}
+
+export async function reservePasswordAttempt(pool: Pool, email: string) {
+  // Use a bounded set of buckets even for requests targeting non-existent addresses.
+  const bucket = createHash("sha256").update(email).digest().readUInt16BE(0);
+  const result = await pool.query(`INSERT INTO console_password_attempts (bucket,started_at,attempts)
+    VALUES ($1,now(),1)
+    ON CONFLICT (bucket) DO UPDATE SET
+      started_at=CASE WHEN console_password_attempts.started_at<=now()-interval '1 minute' THEN now() ELSE console_password_attempts.started_at END,
+      attempts=CASE WHEN console_password_attempts.started_at<=now()-interval '1 minute' THEN 1 ELSE console_password_attempts.attempts+1 END
+    WHERE console_password_attempts.started_at<=now()-interval '1 minute' OR console_password_attempts.attempts<8
+    RETURNING attempts`, [bucket]);
+  return Boolean(result.rowCount);
 }

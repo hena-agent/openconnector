@@ -8,7 +8,7 @@ const member = "member@example.test";
 
 async function requestLogin(page: Page, origin: string, email: string) {
   await page.goto(`${origin}/en/login`);
-  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByRole("button", { name: "Send sign-in link" }).click();
   await expect(page.getByRole("status")).toContainText("If this address has access");
 }
@@ -85,6 +85,23 @@ test.describe("invite-only console", () => {
       expect((await memberPage.goto(`${consoleURL}/en/projects/${project}`))?.status()).toBe(404);
       await page.getByRole("button", { name: "Log out" }).click();
       await expect(page.getByRole("heading", { name: "Sign in to the console" })).toBeVisible();
+      const resetLink = await connector.issueRecovery(owner);
+      const password = "Fixture-only recovery passphrase";
+      await page.goto(resetLink);
+      await page.getByLabel("New password", { exact: true }).fill(password);
+      await page.getByLabel("Confirm new password", { exact: true }).fill(password);
+      await page.getByRole("button", { name: "Save password" }).click();
+      await expect(page.getByRole("status")).toContainText("Your password was saved.");
+      await page.goto(resetLink);
+      await page.getByLabel("New password", { exact: true }).fill(password);
+      await page.getByLabel("Confirm new password", { exact: true }).fill(password);
+      await page.getByRole("button", { name: "Save password" }).click();
+      await expect(page.getByText("The link expired or was already used.", { exact: false })).toBeVisible();
+      await page.goto(`${consoleURL}/en/login`);
+      await page.getByLabel("Account email", { exact: true }).fill(owner);
+      await page.getByLabel("Password", { exact: true }).fill(password);
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Team project", exact: true })).toBeVisible();
     } finally { await memberPage.close(); }
   });
 });
@@ -139,6 +156,13 @@ test.describe("public signup", () => {
     await page.getByLabel("Project name").fill("Starter project");
     await page.getByRole("button", { name: "Create project" }).click();
     await expect(page.getByRole("heading", { name: "Starter project" })).toBeVisible();
+    await page.getByRole("link", { name: "Account", exact: true }).click();
+    const password = "Fixture-only account passphrase";
+    await page.getByLabel("New password", { exact: true }).fill(password);
+    await page.getByLabel("Confirm new password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Save password" }).click();
+    await expect(page.getByRole("status")).toContainText("Your password was saved.");
+    await expect(page.getByLabel("Current password")).toBeVisible();
   });
 
   test("keeps invited sign-in available after the signup mail limit is reached", async ({ page, connector }) => {

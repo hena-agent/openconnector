@@ -6,6 +6,7 @@ import { decisionModels, isDecisionProvider, isProviderId, jevInputRate, qualifi
 import type { ConsoleEnvironment } from "@connector/api/console-environment";
 import { addInitialWorkspace, addProject, changeWorkspaceModel, connectChatgpt, editWorkspaceConnection, login, logout, removeChatgptSession, removeWorkspaceChatgptSession, renameProjectOAuthConnection, saveConnection, shareConnection, signup, update, useProjectModelInWorkspace } from "../lib/actions";
 import { signupEnabled } from "../lib/auth";
+import { loginWithPassword, requestPasswordReset } from "../lib/password-actions";
 import { capabilities, capabilityLabels, dollars, isCapability, labels, providers, sections, url, words, workspaceConnectionsUrl, type Locale, type Section } from "../lib/locale";
 import IssueKey from "./issue-key";
 import { FilterPicker, LanguagePicker, ProjectSwitcher, ProviderPicker, WorkspacePicker } from "./pickers";
@@ -69,6 +70,7 @@ export function Shell({ locale, projects, project, workspace, active, children, 
            options={projects.map((p) => ({ id: p.id, label: nameOf(p), href: url(locale, hosted || active === "projects" ? "overview" : active, p.id) }))} />
         <div className="top-actions">
           <LanguagePicker locale={locale} />
+          {hosted && <Link href={`/${locale}/account`}>{t("계정", "Account")}</Link>}
            {!localMode() && (accessOnly()
             ? <a className="logout" href="/cdn-cgi/access/logout" aria-label={t("Access 로그아웃", "Log out of Access")} title={t("Access 로그아웃", "Log out of Access")}><LogOut size={16} /><span>{t("Access 로그아웃", "Log out of Access")}</span></a>
              : <form action={logout.bind(null, locale)}><button className="logout" aria-label={t("로그아웃", "Log out")} title={t("로그아웃", "Log out")}><LogOut size={16} /><span>{t("로그아웃", "Log out")}</span></button></form>)}
@@ -82,6 +84,9 @@ export function Flash({ locale, error, notice }: Localized & { error?: string; n
   const t = words(locale);
   const messages: Record<string,string> = {
     credentials:t("관리자 토큰을 확인하세요.","Check the administrator token."), rate:t("잠시 후 다시 시도하세요.","Try again in a minute."),
+    password: t("이메일 또는 비밀번호를 확인하세요.", "Check your email address and password."),
+    "password-save": t("비밀번호를 변경하지 못했습니다. 현재 비밀번호를 확인하거나 다시 로그인하세요.", "Could not save the password. Check your current password or sign in again."),
+    "password-format": t("새 비밀번호는 12자 이상이어야 하며 두 입력이 일치해야 합니다.", "Use at least 12 characters and enter the same new password twice."),
     link: t("로그인 링크가 만료되었거나 이미 사용되었습니다. 새 링크를 요청하세요.", "This sign-in link expired or was already used. Request a new one."),
     invite: t("초대를 보낼 수 없습니다. 이미 팀원이거나 최근에 보낸 초대인지 확인하세요.", "Could not send an invitation. Check for an existing member or a recently sent invitation."),
     mail: t("초대는 저장되었지만 메일을 보내지 못했습니다. 잠시 후 다시 보내세요.", "The invitation was saved but email delivery failed. Try sending it again shortly."),
@@ -104,6 +109,8 @@ export function Flash({ locale, error, notice }: Localized & { error?: string; n
   const notices: Record<string, string> = {
     invited: t("초대 메일을 보냈습니다.", "Invitation email sent."),
     link: t("초대받은 주소라면 로그인 링크를 보냈습니다.", "If this address has access, you’ll receive a sign-in link."),
+    "reset-link": t("계정에 접근할 수 있는 주소라면 재설정 링크를 받을 수 있습니다.", "If this address has access, you’ll receive a reset link."),
+    "password-saved": t("비밀번호를 저장했습니다.", "Your password was saved."),
     "signup-link": t("이메일을 확인해 주세요. 인증 링크를 열면 가입을 완료할 수 있습니다.", "Check your email for a link to finish signing up."),
     "project-created": t("프로젝트를 만들었습니다. 공급자를 연결하세요.","Project created. Connect your first provider."),
     "connection-created": t("연결을 추가했습니다. 모델에서 이 연결을 선택하세요.", "Connection added. Select it when adding a model."),
@@ -119,28 +126,41 @@ export function Flash({ locale, error, notice }: Localized & { error?: string; n
   };
   return notice ? <p className="notice" role="status">{Object.hasOwn(notices, notice) ? notices[notice] : t("변경 사항을 저장했습니다.","Changes saved.")}</p> : null;
 }
-export function Login({ locale, error, notice, registering = false }: Localized & {
-  error?: string; notice?: string; registering?: boolean;
+export function Login({ locale, error, notice, mode = "login" }: Localized & {
+  error?: string; notice?: string; mode?: "login" | "signup" | "forgot-password";
 }) {
   const t = words(locale);
   const hosted = inviteMode();
+  const registering = mode === "signup";
+  const resetting = mode === "forgot-password";
+  const showPassword = hosted && mode === "login";
   const emailLogin = signupEnabled()
     ? t("계정 또는 초대에 사용한 이메일을 입력하세요.", "Use the email address from your account or invitation.")
     : t("초대받은 이메일로 로그인 링크를 받으세요.", "Request a sign-in link for your invited email address.");
   return <main className="login" id="main"><div className="login-top"><span className="brand">OpenConnector</span><LanguagePicker locale={locale} /></div>
     <section className="panel login-panel">
-      <Title title={registering ? t("회원가입", "Sign up") : t("운영 콘솔 로그인", "Sign in to the console")}
-        desc={registering ? t("이메일을 인증해 시작하세요.", "Verify your email to get started.") : hosted
+      <Title title={registering ? t("회원가입", "Sign up") : resetting ? t("비밀번호 재설정", "Reset password")
+        : t("운영 콘솔 로그인", "Sign in to the console")}
+        desc={registering ? t("이메일 인증 후 계정에서 비밀번호를 설정할 수 있습니다.", "Verify your email, then set a password in your account.")
+          : resetting ? t("계정 이메일로 재설정 링크를 받으세요.", "Request a reset link for your account email.") : hosted
           ? emailLogin : t("로컬 관리자 토큰으로 로그인하세요.", "Use your local administrator token.")} />
-      <Flash locale={locale} error={hosted && error && error !== "invalid" ? "link" : error} notice={notice} />
-      <form action={(registering ? signup : login).bind(null, locale)} className="form">
+      <Flash locale={locale} error={error} notice={notice} />
+      {showPassword && <form action={loginWithPassword.bind(null, locale)} className="form" aria-label={t("비밀번호 로그인", "Password sign-in")}>
+        <label>{t("계정 이메일", "Account email")}<input name="email" type="email" required autoComplete="username" maxLength={254} /></label>
+        <label>{t("비밀번호", "Password")}<input name="password" type="password" autoComplete="current-password" required maxLength={128} /></label>
+        <button className="primary">{t("로그인", "Sign in")}</button>
+        <Link href={`/${locale}/forgot-password`}>{t("비밀번호를 잊으셨나요?", "Forgot your password?")}</Link>
+      </form>}
+      <form action={(registering ? signup : resetting ? requestPasswordReset : login).bind(null, locale)} className="form"
+        aria-label={showPassword ? t("이메일 링크 로그인", "Email link sign-in") : undefined}>
         {hosted ? <label>{t("이메일", "Email")}<input name="email" type="email" required autoComplete="email" maxLength={254} /></label>
           : <label>{t("관리자 토큰", "Administrator token")}<input name="token" type="password" required autoComplete="current-password" /></label>}
-        <button className="primary">{registering ? t("가입 링크 보내기", "Send sign-up link")
-          : hosted ? t("로그인 링크 보내기", "Send sign-in link") : t("로그인", "Sign in")}</button>
+        <button className={showPassword ? undefined : "primary"}>{registering ? t("가입 링크 보내기", "Send sign-up link")
+          : resetting ? t("재설정 링크 보내기", "Send reset link")
+            : hosted ? t("로그인 링크 보내기", "Send sign-in link") : t("로그인", "Sign in")}</button>
       </form>
-      {signupEnabled() && <p>
-        {registering ? <Link href={`/${locale}/login`}>{t("로그인으로 돌아가기", "Back to sign-in")}</Link>
+      {(registering || resetting || signupEnabled()) && <p>
+        {registering || resetting ? <Link href={`/${locale}/login`}>{t("로그인으로 돌아가기", "Back to sign-in")}</Link>
           : <Link href={`/${locale}/signup`}>{t("회원가입", "Sign up")}</Link>}
       </p>}
     </section>

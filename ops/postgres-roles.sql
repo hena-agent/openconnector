@@ -26,7 +26,7 @@ GRANT INSERT (project_id, action, target_id) ON public.console_actions TO connec
 GRANT USAGE ON SEQUENCE public.console_actions_id_seq TO connector_console;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.console_users, public.console_sessions, public.console_accounts, public.console_verifications,
   public.console_workspace_members, public.console_workspace_invitations, public.console_login_requests TO connector_console;
-GRANT SELECT, INSERT, UPDATE ON public.console_mail_daily TO connector_console;
+GRANT SELECT, INSERT, UPDATE ON public.console_mail_daily, public.console_password_attempts TO connector_console;
 
 -- The console can provision or erase BYOK records without reading credentials.
 -- The runtime can read current ciphertext but cannot mutate connection routing.

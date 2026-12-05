@@ -1,13 +1,15 @@
 import { listCompanyConnections, listProjects, listWorkspaceConnections, listWorkspaceModels, listWorkspaces, projectDetails, ConsoleNotFound } from "@connector/api/console-store";
 import { notFound, redirect } from "next/navigation";
 import { accessOnly, authenticated, canStoreCompany, configuredApiBase, db, environment, inviteMode, localMode, requireScope, requireSession, userSession, validId, vault, workspaceRoles } from "../../../lib/server";
-import { isLocale, url, workspaceConnectionsUrl } from "../../../lib/locale";
+import { isLocale, url, words, workspaceConnectionsUrl } from "../../../lib/locale";
 import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash, WorkspaceList } from "../../../components/console";
 import type { Section } from "../../../lib/locale";
 import { readUsageFilter } from "../../../lib/usage";
 import { localOAuthPreview } from "../../../lib/origin";
 import { chatgptInventory, chatgptWorkspaceInventory } from "@connector/api/chatgpt-connections";
-import { consoleHref, signupEnabled } from "../../../lib/auth";
+import { consoleHref, maximumPasswordLength, minimumPasswordLength, signupEnabled } from "../../../lib/auth";
+import { savePassword } from "../../../lib/password-actions";
+import { ResetPassword } from "../../../components/reset-password";
 import { pendingInvitations, workspaceTeam } from "../../../lib/members";
 import { ConfirmLogin } from "../../../components/confirm-login";
 import { Invitations, Team } from "../../../components/members";
@@ -27,12 +29,18 @@ export default async function Page({ params, searchParams }: {
   if (hosted && group === "verify" && parts.length === 1) {
     return <ConfirmLogin locale={locale} endpoint={consoleHref("/api/auth/confirm")} />;
   }
-  if ((group === "login" || group === "signup") && parts.length === 1) {
+  if (hosted && group === "reset-password" && parts.length === 1) {
+    return <ResetPassword locale={locale} minimum={minimumPasswordLength} maximum={maximumPasswordLength} />;
+  }
+  if ((group === "login" || group === "signup" || group === "forgot-password") && parts.length === 1) {
     const registering = group === "signup";
     if (registering && !signupEnabled()) notFound();
+    if (group === "forgot-password" && !hosted) notFound();
     if (await authenticated()) redirect(`/${locale}`);
     if (accessOnly() || localMode()) notFound();
-    return <Login locale={locale} error={one(query.error)} notice={one(query.notice)} registering={registering} />;
+    const error = one(query.error);
+    return <Login locale={locale} error={hosted && error && !["invalid", "password", "rate"].includes(error) ? "link" : error}
+      notice={one(query.notice)} mode={group} />;
   }
   await requireSession(locale);
   const session = await userSession();
@@ -41,6 +49,23 @@ export default async function Page({ params, searchParams }: {
   const scoped = roles ? [...roles.keys()] : undefined;
   const projects = hosted ? await listProjects(db(), scoped ?? []) : await listProjects(db()).catch(() => null);
   const flash = <Flash locale={locale} error={one(query.error)} notice={one(query.notice)} />;
+  if (session && group === "account" && parts.length === 1) {
+    const t = words(locale);
+    const { rowCount } = await db().query(`SELECT 1 FROM console_accounts
+      WHERE "userId"=$1 AND "providerId"='credential' AND password IS NOT NULL`, [session.user.id]);
+    return <Shell locale={locale} active="settings" projects={projects ?? []}>
+      <section className="panel compact">
+        <h1>{t("계정", "Account")}</h1><p>{session.user.email}</p>
+        {flash}
+        <form action={savePassword.bind(null, locale)} className="form">
+          {Boolean(rowCount) && <label>{t("현재 비밀번호", "Current password")}<input type="password" name="currentPassword" autoComplete="current-password" maxLength={maximumPasswordLength} required /></label>}
+          <label>{t("새 비밀번호", "New password")}<input type="password" name="newPassword" autoComplete="new-password" minLength={minimumPasswordLength} maxLength={maximumPasswordLength} required /></label>
+          <label>{t("새 비밀번호 확인", "Confirm new password")}<input type="password" name="confirmation" autoComplete="new-password" minLength={minimumPasswordLength} maxLength={maximumPasswordLength} required /></label>
+          <button className="primary">{t("비밀번호 저장", "Save password")}</button>
+        </form>
+      </section>
+    </Shell>;
+  }
   if (session && (group === "invitations" && parts.length === 1 || !group && !scoped?.length)) {
     return <Shell locale={locale} active="providers" projects={projects ?? []}>
       <Invitations locale={locale} invitations={await pendingInvitations(session.user.email)} />
