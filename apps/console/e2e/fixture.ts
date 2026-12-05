@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { get } from "node:http";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test as base } from "@playwright/test";
 import pg from "pg";
 import { createApp } from "../../api/dist/src/app.js";
-import { migrate, provision } from "../../api/dist/src/bootstrap.js";
+import { issueConsoleRecovery, migrate, provision } from "../../api/dist/src/bootstrap.js";
 import { builtinProviders } from "../../api/dist/src/providers/registry.js";
 import { compatibleClient } from "../../api/dist/src/providers/openai.js";
 
@@ -52,6 +52,7 @@ export const test = base.extend<{
     seedTeam: (ownerEmail: string) => Promise<{ workspace: string; project: string; otherProject: string }>;
     memberWorkspaces: (email: string) => Promise<{ id: string; budget: string; role: string }[]>;
     exhaustSignupMail: () => Promise<void>;
+    issueRecovery: (email: string) => Promise<string>;
     mail: () => Promise<{ to: string; text: string }[]>;
     seedUsage: () => Promise<{ projectId: string; unconfirmedId: string; notSentId: string; otherId: string }> };
 }>({
@@ -172,6 +173,12 @@ export const test = base.extend<{
         exhaustSignupMail: async () => {
           await pool.query(`INSERT INTO console_mail_daily (day,purpose,sends)
             VALUES ((now() AT TIME ZONE 'UTC')::date,'signup',30)`);
+        },
+        issueRecovery: async (email) => {
+          const token = randomBytes(32).toString("base64url");
+          const digest = createHash("sha256").update(`reset-password:${token}`).digest("base64url");
+          assert.equal(await issueConsoleRecovery(pool, email, digest), true);
+          return `${consoleURL}/en/reset-password#${token}`;
         },
         seedUsage: async () => {
           const config = { encryptionKey, providerKey, providerModel: model, alias: "chat/primary", priceVersion: "fixture-v1",

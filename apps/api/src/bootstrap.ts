@@ -32,11 +32,20 @@ export async function grantConsoleAuth(pool: Pool, consolePool: Pool, signup: bo
     const tables = ["console_users", "console_sessions", "console_accounts", "console_verifications",
       "console_workspace_members", "console_workspace_invitations", "console_login_requests"];
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${tables.map(table => `${target.schema}.${table}`).join(", ")} TO ${target.role}`);
-    await client.query(`GRANT SELECT, INSERT, UPDATE ON ${target.schema}.console_mail_daily TO ${target.role}`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE ON ${target.schema}.console_mail_daily,
+      ${target.schema}.console_password_attempts TO ${target.role}`);
     if (signup) {
       await client.query(`GRANT INSERT (id,monthly_budget_microusd) ON ${target.schema}.workspaces TO ${target.role}`);
     }
   });
+}
+
+export async function issueConsoleRecovery(pool: Pool, email: string, digest: string) {
+  const issued = await pool.query(`INSERT INTO console_verifications (id,identifier,value,"expiresAt","createdAt","updatedAt")
+    SELECT $3,$2,u.id,now()+interval '10 minutes',now(),now() FROM console_users u
+    WHERE u.email=$1 AND u."emailVerified"
+      AND EXISTS (SELECT 1 FROM console_workspace_members m WHERE m.user_id=u.id)`, [email, digest, randomUUID()]);
+  return Boolean(issued.rowCount);
 }
 
 export interface ProvisionOptions extends Pricing {

@@ -1,5 +1,5 @@
 import pg from "pg";
-import { configureMedia, grantConsoleAuth, migrate, provision } from "./bootstrap.js";
+import { configureMedia, grantConsoleAuth, issueConsoleRecovery, migrate, provision } from "./bootstrap.js";
 import { createBucketIfMissing, s3FromEnv } from "./media/assets.js";
 import { usdMicros } from "./money.js";
 import { encryptionKey } from "./secrets.js";
@@ -43,8 +43,8 @@ let pool: pg.Pool | undefined;
 let command: string | undefined;
 try {
   command = process.argv[2];
-  if (!command || !["migrate", "provision", "configure-media", "create-bucket", "chatgpt-connect", "chatgpt-disconnect"].includes(command)) {
-    throw new InvalidConfig("Use migrate, provision, configure-media, create-bucket, chatgpt-connect, or chatgpt-disconnect");
+  if (!command || !["migrate", "provision", "configure-media", "create-bucket", "chatgpt-connect", "chatgpt-disconnect", "console-recover"].includes(command)) {
+    throw new InvalidConfig("Use migrate, provision, configure-media, create-bucket, chatgpt-connect, chatgpt-disconnect, or console-recover");
   }
   if (command === "create-bucket") {
     const config = s3FromEnv(process.env);
@@ -67,6 +67,12 @@ try {
       } finally { await consolePool.end(); }
     }
     console.log("Migrations applied.");
+  } else if (pool && command === "console-recover") {
+    const email = process.argv[3]?.trim().toLowerCase();
+    const digest = process.argv[4];
+    if (!email || !digest || !/^[A-Za-z0-9_-]{43}$/.test(digest)) throw new InvalidConfig("Use console-recover <email> <reset token digest>");
+    if (!await issueConsoleRecovery(pool, email, digest)) throw new InvalidConfig("No verified console member matches the email");
+    console.log("Issued a one-time console password reset valid for 10 minutes.");
   } else if (pool && command === "provision") {
     const contextLimit = positiveInt("MODEL_CONTEXT_LIMIT");
     const outputLimit = positiveInt("MODEL_OUTPUT_LIMIT");
