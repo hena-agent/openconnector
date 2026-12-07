@@ -329,8 +329,8 @@ export async function projectDetails(pool: Pool, id: string, usageFilter?: Usage
       ) used
        WHERE m.effective_project_id=$1 ORDER BY array_position(ARRAY['chat','image','speech','decision'], m.capability),m.effective_is_default DESC,m.alias
     `, [id]),
-    pool.query<{ id: string; created_at: Date; revoked_at: Date | null }>(
-      "SELECT id,created_at,revoked_at FROM project_keys WHERE project_id=$1 ORDER BY created_at DESC,id LIMIT 50", [id],
+    pool.query<{ id: string; name: string | null; created_at: Date; revoked_at: Date | null }>(
+      "SELECT id,name,created_at,revoked_at FROM project_keys WHERE project_id=$1 ORDER BY created_at DESC,id LIMIT 50", [id],
     ),
     pool.query<{ settled: string; reserved: string; workspace_settled: string; workspace_reserved: string }>(`
       SELECT
@@ -666,12 +666,14 @@ export async function changeConnection(pool: Pool, projectId: string, provider: 
   });
 }
 
-export async function issueProjectKey(pool: Pool, projectId: string) {
+export async function issueProjectKey(pool: Pool, projectId: string, name?: string) {
+  const label = name?.trim() || null;
+  if (label && ([...label].length > 80 || /\p{Cc}/u.test(label))) throw new RangeError("Invalid API key name");
   const key = newProjectKey();
   const keyId = randomUUID();
   await transaction(pool, async (client) => {
     await lockProject(client, projectId);
-    await client.query("INSERT INTO project_keys (id,project_id,key_hash) VALUES ($1,$2,$3)", [keyId, projectId, hashProjectKey(key)]);
+    await client.query("INSERT INTO project_keys (id,project_id,key_hash,name) VALUES ($1,$2,$3,$4)", [keyId, projectId, hashProjectKey(key), label]);
     await audit(client, projectId, "key_issued", keyId);
   });
   return key;

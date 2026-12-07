@@ -433,11 +433,11 @@ export async function renameProjectOAuthConnection(locale: Locale, project: stri
   redirect(`${target}?${query}&${outcome}#company-connections`);
 }
 
-export async function issueKey(locale: Locale, project: string, _previous: { key?: string; error?: boolean }, _form: FormData):
+export async function issueKey(locale: Locale, project: string, _previous: { key?: string; error?: boolean }, form: FormData):
 Promise<{ key?: string; error?: boolean }> {
     await requireScope(localeOf(locale), { project: id(project) }, "write");
   try {
-    const key = await issueProjectKey(db(), id(project));
+    const key = await issueProjectKey(db(), id(project), field(form, "name"));
     revalidatePath(url(locale, "keys", project));
     return { key };
   }
