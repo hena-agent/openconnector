@@ -12,6 +12,11 @@ test("project keys can be issued with or without a name", async ({ page, connect
   await expect(page).not.toHaveURL(/\/login$/);
   await page.goto(`${connector.consoleURL}/en/projects/${project}/keys`);
   await page.getByRole("button", { name: "Issue API key" }).click();
+  const dialog = page.getByRole("dialog");
+  const inputBox = await dialog.getByLabel("Key name (optional)").boundingBox();
+  const actionBox = await dialog.getByRole("button", { name: "Issue", exact: true }).boundingBox();
+  expect(actionBox!.y - (inputBox!.y + inputBox!.height)).toBeGreaterThanOrEqual(16);
+  expect(actionBox!.x).toBeGreaterThan(inputBox!.x);
   await page.getByLabel("Key name (optional)").fill("Production app");
   await page.getByRole("dialog").getByRole("button", { name: "Issue", exact: true }).click();
   const secret = page.getByRole("textbox", { name: "New API key" });
