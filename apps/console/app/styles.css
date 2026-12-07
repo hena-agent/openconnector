@@ -169,6 +169,7 @@ code,.mono{font-family:"SFMono-Regular",Menlo,Consolas,monospace;overflow-wrap:a
 .dialog-description p{margin:.45rem 0}
 .dialog-description code{color:var(--ink)}
 .dialog-actions{justify-content:flex-end;margin-top:1.25rem}
+.key-dialog-form{margin-top:1.25rem}.key-dialog-form .alert{margin:.75rem 0 0}
 button.danger.dialog-destructive{background:var(--danger);border-color:var(--danger);color:white}
 button.danger.dialog-destructive:hover{background:#782327;border-color:#782327}
 .key-action{margin:0 0 1rem}.once{padding-top:1rem;margin:.7rem 0 0;border-color:var(--accent)}.once .buttons{margin-top:.65rem}

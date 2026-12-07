@@ -16,12 +16,12 @@ export default function IssueKey({ locale, project }: { locale: Locale; project:
       <button type="button" className="primary button-link" onClick={() => dialog.current?.showModal()}><Plus size={16} />{t("API 키 발급", "Issue API key")}</button></div>
     <dialog ref={dialog} className="console-dialog" aria-labelledby="issue-key-title">
     <h2 id="issue-key-title">{t("API 키 발급", "Issue API key")}</h2>
-    <form action={issue}>
+    <form action={issue} className="key-dialog-form">
       <label>{t("키 이름 (선택)", "Key name (optional)")}
         <input name="name" maxLength={80} autoComplete="off" placeholder={t("예: 개발 앱", "e.g. Development app")} />
       </label>
       {state.error && <p className="alert" role="alert">{t("키를 발급하지 못했습니다.", "The key could not be issued.")}</p>}
-      <div className="buttons"><button type="button" disabled={pending} onClick={() => dialog.current?.close()}>{t("취소", "Cancel")}</button>
+      <div className="buttons dialog-actions"><button type="button" disabled={pending} onClick={() => dialog.current?.close()}>{t("취소", "Cancel")}</button>
       <button className="primary button-link" disabled={pending}>{pending ? t("발급 중…", "Issuing…") : t("발급", "Issue")}</button></div>
     </form>
     </dialog>
