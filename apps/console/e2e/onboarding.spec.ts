@@ -198,8 +198,9 @@ test("create a project, copy its quick start, and review a gateway request and b
   await page.getByRole("menuitem", { name: "한국어", exact: true }).click();
   await expect(page.getByRole("region", { name: "공급자 연결" })).toBeVisible();
   await page.getByRole("link", { name: "API 키", exact: true }).click();
-  await page.getByLabel("키 이름 (선택)").fill("브라우저 테스트 앱");
   await page.getByRole("button", { name: "API 키 발급", exact: true }).click();
+  await page.getByLabel("키 이름 (선택)").fill("브라우저 테스트 앱");
+  await page.getByRole("dialog").getByRole("button", { name: "발급", exact: true }).click();
   const secret = page.getByRole("textbox", { name: "새 API 키", exact: true });
   await expect(secret).toBeVisible();
   const apiKey = await secret.inputValue();

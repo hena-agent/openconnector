@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { LocalTime } from "./local-time";
+import { KeyMenu } from "./key-menu";
 import { AudioLines, Blocks, Cable, ChartNoAxesColumn, ChevronDown, ChevronRight, Folder, Image as ImageIcon, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, MessageSquare, Pencil, Plus, Settings2, SquareStack, Star, Unplug, type LucideIcon } from "lucide-react";
 import { RowAction, RowMenu, RowMenuItem } from "./row-menu";
 import type { CompanyConnection, ConsoleRoute, ProjectSummary, UsageFilter, listWorkspaceConnections, projectDetails } from "@connector/api/console-store";
@@ -22,9 +24,6 @@ type WorkspaceConnection = Awaited<ReturnType<typeof listWorkspaceConnections>>[
 type Localized = { locale: Locale };
 const short = (value: string) => value.slice(0, 8);
 const nameOf = (project: ProjectSummary) => project.name || short(project.id);
-const clock = (at: Date, locale: Locale) => new Intl.DateTimeFormat(locale === "ko" ? "ko-KR" : "en", {
-  dateStyle: "medium", timeStyle: "short", timeZone: "UTC",
-}).format(at);
 const icons: Record<Section, LucideIcon> = { overview: LayoutDashboard, projects: Folder, providers: Blocks, keys: KeyRound, usage: ChartNoAxesColumn, settings: Settings2 };
 function Title({ title, desc, tag }: { title: string; desc: string; tag?: string }) {
   return <header className="title">{tag && <p className="kicker">{tag}</p>}<h1>{title}</h1><p>{desc}</p></header>;
@@ -245,7 +244,7 @@ export function Overview({ locale, data, canWrite = true, canManageProviders = t
       <ol className="setup"><li>{t("프로젝트 만들기 완료", "Project created")}</li><li><Link href={url(locale, "providers", project)}>{t("공급자 연결 및 기본 모델 설정", "Connect a provider and set a default")}</Link></li><li><Link href={url(locale, "keys", project)}>{t("프로젝트 API 키 발급", "Issue a project API key")}</Link></li></ol>
     </section> : null}
     <section className="panel"><h2>{t("확인이 필요한 최근 요청", "Recent requests to review")}</h2>
-      {recent.length ? <ul className="rows">{recent.map(r => <li key={r.id}><Link href={url(locale,"usage",project)}>{r.provider_model}</Link><span>{clock(r.created_at,locale)}</span></li>)}</ul>
+      {recent.length ? <ul className="rows">{recent.map(r => <li key={r.id}><Link href={url(locale,"usage",project)}>{r.provider_model}</Link><LocalTime at={r.created_at} locale={locale} /></li>)}</ul>
       : <p className="empty">{t("최근 요청에 확인이 필요한 항목이 없습니다.", "No recent requests need review.")}</p>}</section>
      {canWrite && <section className="panel compact"><h2>{t("프로젝트 이름", "Project name")}</h2><form className="inline" action={update.bind(null,locale,project,"rename")}>
       <label>{t("이름", "Name")}<input name="name" defaultValue={data.project.name ?? ""} required maxLength={80} /></label><button>{t("이름 저장", "Save name")}</button>
@@ -663,10 +662,9 @@ export function Keys({ locale, data, apiBase, byok, canManageProviders = true }:
   const project = data.project.id;
   return <><Title title={labels(locale).keys} desc={t("앱에 OpenConnector 프로젝트 키를 사용하세요. 공급자 키는 앱에 넣지 않습니다.", "Use an OpenConnector project key in your app. Do not put provider keys in clients.")} />
   <section className="panel"><IssueKey key={project} locale={locale} project={project} />
-  {data.keys.length ? <ul className="rows">{data.keys.map((k) => <li key={k.id}><span className="key-identity">{k.name && <strong>{k.name}</strong>}<code>{short(k.id)}</code></span><time dateTime={k.created_at.toISOString()}>{clock(k.created_at,locale)}</time>
-  {k.revoked_at ? <span className="status">{t("폐기됨", "Revoked")}</span> : <RowMenu label={`${t("키 관리", "Manage key")}: ${k.name ? `${k.name} · ` : ""}${short(k.id)}`}>
-    <RowAction destructive action={update.bind(null,locale,project,"revoke-key")} fields={{key_id: k.id}}><Unplug />{t("키 폐기", "Revoke key")}</RowAction>
-  </RowMenu>}</li>)}</ul> : <p className="empty">{t("발급된 키가 없습니다.", "No API keys issued yet.")}</p>}
+  {data.keys.length ? <ul className="rows">{data.keys.map((k) => <li key={k.id}><span className="key-identity">{k.name && <strong>{k.name}</strong>}<code>{short(k.id)}</code></span><LocalTime at={k.created_at} locale={locale} />
+  {k.revoked_at && <span className="status">{t("폐기됨", "Revoked")}</span>}
+  <KeyMenu locale={locale} project={project} id={k.id} name={k.name} shortId={short(k.id)} revoked={!!k.revoked_at} /></li>)}</ul> : <p className="empty">{t("발급된 키가 없습니다.", "No API keys issued yet.")}</p>}
    </section><QuickStart key={project} locale={locale} project={project} routes={data.routes} apiBase={apiBase} byok={byok}
      canManageProviders={canManageProviders} showEnvironment={!inviteMode()} /></>;
 }
@@ -701,7 +699,7 @@ export function Usage({ locale, data, filters, projectBudget = true, workspaceBu
   const audit: Record<string,string> = {
     byok_connected:t("BYOK 연결","BYOK connected"), byok_rotated:t("BYOK 교체","BYOK rotated"), byok_revoked:t("BYOK 차단","BYOK disabled"),
     company_selected:t("운영 계정으로 전환","Switched to managed account"), key_issued:t("키 발급","Key issued"),
-    key_revoked:t("키 폐기","Key revoked"), project_budget_changed:t("프로젝트 예산 변경","Project budget updated"),
+    key_revoked:t("키 폐기","Key revoked"), key_renamed:t("키 이름 변경","Key renamed"), project_budget_changed:t("프로젝트 예산 변경","Project budget updated"),
     workspace_budget_changed:t("워크스페이스 예산 변경","Workspace budget updated"), project_created:t("프로젝트 생성","Project created"),
     project_renamed:t("프로젝트 이름 변경","Project renamed"), company_model_saved:t("모델 저장","Model saved"),
     company_model_deleted:t("모델 삭제","Model removed"),
@@ -740,7 +738,7 @@ export function Usage({ locale, data, filters, projectBudget = true, workspaceBu
           t("계산 비용", "Calculated cost"), t("공급자 확인 비용", "Provider-confirmed cost"), t("요청 ID", "Request ID"),
         ].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
         <tbody>{data.usage.map((row) => <tr key={row.id}>
-          <td>{clock(row.created_at, locale)}</td>
+          <td><LocalTime at={row.created_at} locale={locale} /></td>
            <td>{row.reported_model || row.provider_model}<small>{row.provider === "openai-chatgpt" ? t("ChatGPT 구독", "ChatGPT plan")
              : row.payer === "byok" ? "BYOK" : t("운영 계정", "Managed account")}
             {row.routing_target && ` · ${row.routing_target}`}</small></td>
@@ -771,7 +769,7 @@ export function Usage({ locale, data, filters, projectBudget = true, workspaceBu
   </section>
   <section className="panel"><h2>{t("최근 관리 변경","Recent admin changes")}</h2>
     {data.audit.length ? <ul className="rows">{data.audit.map((entry, index) => <li key={`${entry.target_id}-${index}`}>
-      <span>{audit[entry.action]}</span><code>{short(entry.target_id)}</code><time dateTime={entry.created_at.toISOString()}>{clock(entry.created_at,locale)}</time>
+      <span>{audit[entry.action]}</span><code>{short(entry.target_id)}</code><LocalTime at={entry.created_at} locale={locale} />
     </li>)}</ul> : <p className="empty">{t("기록된 변경이 없습니다.", "No admin changes recorded.")}</p>}
   </section></>;
 }

@@ -5,7 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import {
   activateByok, changeConnection, CompanyKeyRequired, CompanyKeyUnavailable, ConsoleNotFound,
-  createInitialWorkspace, createProject, DefaultByokLocked, deleteCompanyModel, issueProjectKey, ModelConflict, renameCompanyConnection, renameProject, revokeProjectKey,
+  createInitialWorkspace, createProject, DefaultByokLocked, deleteCompanyModel, issueProjectKey, ModelConflict, renameCompanyConnection, renameProject, renameProjectKey, revokeProjectKey,
   editWorkspaceModel, publishWorkspaceModel, saveCompanyConnection, saveCompanyModel, saveWorkspaceConnection, saveWorkspaceModel, selectDefaultModel, shareCompanyConnection,
   SharedCompanyConnection, StaleConnection, updateBudget, VaultUnavailable, type CompanyModelForm,
 } from "@connector/api/console-store";
@@ -252,15 +252,15 @@ export async function addInitialWorkspace(locale: Locale) {
   redirect(workspaceConnectionsUrl(locale, workspace));
 }
 
-type Mutation = "rename" | "save-model" | "delete-model" | "default-model" | "revoke-key" | "budget" | "byok-connect" | "byok-disable" | "use-company";
+type Mutation = "rename" | "save-model" | "delete-model" | "default-model" | "revoke-key" | "rename-key" | "budget" | "byok-connect" | "byok-disable" | "use-company";
 const destinations: Record<Mutation, Section> = {
-  rename: "overview", "save-model": "providers", "delete-model": "providers", "default-model": "providers", "revoke-key": "keys",
+  rename: "overview", "save-model": "providers", "delete-model": "providers", "default-model": "providers", "revoke-key": "keys", "rename-key": "keys",
   budget: "usage", "byok-connect": "providers", "byok-disable": "providers", "use-company": "providers",
 };
 export async function update(locale: Locale, project: string, mutation: Mutation, form: FormData) {
   const p = id(project);
   if (!Object.hasOwn(destinations, mutation)) throw new Error("Invalid console action");
-  const permission = mutation === "rename" || mutation === "revoke-key" ? "write" : "owner";
+  const permission = mutation === "rename" || mutation === "revoke-key" || mutation === "rename-key" ? "write" : "owner";
   await requireScope(localeOf(locale), { project: p }, permission);
   const target = url(locale, destinations[mutation], p);
   let errorCode: string | undefined;
@@ -277,6 +277,7 @@ export async function update(locale: Locale, project: string, mutation: Mutation
       }
       case "default-model": await selectDefaultModel(pool, p, id(field(form, "model_id"))); break;
       case "revoke-key": await revokeProjectKey(pool, p, id(field(form, "key_id"))); break;
+      case "rename-key": await renameProjectKey(pool, p, id(field(form, "key_id")), field(form, "name")); break;
       case "budget": {
         const budgetTarget = field(form, "target");
         if (budgetTarget !== "workspace" && budgetTarget !== "project") throw new Invalid();

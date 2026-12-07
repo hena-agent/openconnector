@@ -6,7 +6,7 @@ import pg from "pg";
 import { createApp } from "../src/app.js";
 import { migrate } from "../src/bootstrap.js";
 import {
-  ConsoleNotFound, createInitialWorkspace, createProject, issueProjectKey, listCompanyConnections, listWorkspaceConnections, listWorkspaces, projectDetails,
+  ConsoleNotFound, createInitialWorkspace, createProject, issueProjectKey, listCompanyConnections, listWorkspaceConnections, listWorkspaces, projectDetails, renameProjectKey,
   listWorkspaceModels, ModelConflict, publishWorkspaceModel, renameCompanyConnection, saveCompanyConnection, saveCompanyModel,
   saveWorkspaceConnection, saveWorkspaceModel, shareCompanyConnection, StaleConnection,
 } from "../src/console/store.js";
@@ -94,8 +94,14 @@ test("console setup provisions one key for text, image, and speech, and shows th
   const before = await projectDetails(pool, project);
   assert.equal(before.keys[0].name, "Backend service");
   assert.ok(!("key_hash" in before.keys[0]));
+  await assert.rejects(renameProjectKey(pool, project, before.keys[0].id, "x".repeat(81)), RangeError);
+  await renameProjectKey(pool, project, before.keys[0].id, "  Renamed  ");
+  assert.equal((await projectDetails(pool, project)).keys[0].name, "Renamed");
+  await renameProjectKey(pool, project, before.keys[0].id, " ");
+  assert.equal((await projectDetails(pool, project)).keys[0].name, null);
   const otherProject = await createProject(pool, "Other project", before.project.workspace_id);
   const otherKey = await issueProjectKey(pool, otherProject);
+  await assert.rejects(renameProjectKey(pool, otherProject, before.keys[0].id, "Wrong project"), ConsoleNotFound);
   assert.equal((await projectDetails(pool, otherProject)).keys[0].name, null);
   await assert.rejects(issueProjectKey(pool, project, "x".repeat(81)), RangeError);
   await assert.rejects(issueProjectKey(pool, project, "bad\u0001name"), RangeError);

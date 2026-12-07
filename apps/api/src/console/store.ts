@@ -12,7 +12,7 @@ import type { Pricing } from "../money.js";
 export { transaction, type UsageFilter } from "../store.js";
 
 type Action = "byok_connected" | "byok_rotated" | "byok_revoked" | "company_selected" | "key_issued" |
-  "key_revoked" | "project_budget_changed" | "workspace_budget_changed" | "project_created" | "project_renamed" |
+  "key_revoked" | "key_renamed" | "project_budget_changed" | "workspace_budget_changed" | "project_created" | "project_renamed" |
   "company_model_saved" | "company_model_deleted" | "default_model_changed" | "company_connection_created" | "company_connection_rotated" |
   "company_connection_shared" | "company_connection_renamed";
 
@@ -687,6 +687,17 @@ export async function revokeProjectKey(pool: Pool, projectId: string, keyId: str
     `, [keyId, projectId]);
     if (!revoked.rowCount) throw new ConsoleNotFound();
     await audit(client, projectId, "key_revoked", keyId);
+  });
+}
+
+export async function renameProjectKey(pool: Pool, projectId: string, keyId: string, name: string) {
+  const label = name.trim() || null;
+  if (label && ([...label].length > 80 || /\p{Cc}/u.test(label))) throw new RangeError("Invalid API key name");
+  await transaction(pool, async (client) => {
+    await lockProject(client, projectId);
+    const result = await client.query("UPDATE project_keys SET name=$1 WHERE id=$2 AND project_id=$3", [label, keyId, projectId]);
+    if (!result.rowCount) throw new ConsoleNotFound();
+    await audit(client, projectId, "key_renamed", keyId);
   });
 }
 
