@@ -22,9 +22,25 @@ export default Plugin.define({
           placeholder: "http://127.0.0.1:3000/v1",
         }] },
       });
+      editor.method.update({ integrationID: "connector", method: { type: "env", names: ["CONNECTOR_API_KEY"] } });
     });
     await ctx.provider.transform((editor) => {
       if (!active) return;
+      const models = inventory.flatMap((item) => {
+        const known = item.protocol === "responses" && item.owner && item.upstream
+          ? editor.get(item.owner)?.models.get(item.upstream) : undefined;
+        const context = item.context ?? known?.limit.context;
+        const output = item.output ?? known?.limit.output;
+        if (!context || !output) return [];
+        return [{
+          ...Model.Info.default(providerID, Model.ID.make(item.id)),
+          ...(item.protocol === "responses" ? { package: "@opencode/ai/providers/openai-compatible/responses",
+            compatibility: { supportsPromptCacheKey: false }, settings: { store: false, include: ["reasoning.encrypted_content"] } } : {}),
+          capabilities: { tools: item.protocol === "responses" ? known?.capabilities.tools === true : toolModels.has(item.id),
+            input: ["text"], output: ["text"] },
+          limit: { context, output },
+        }];
+      });
       editor.add({
         info: {
           ...Provider.Info.empty(providerID),
@@ -35,11 +51,7 @@ export default Plugin.define({
           settings: { baseURL: active.baseURL },
         },
         ...(active.connection ? { sourceConnection: active.connection } : {}),
-        models: inventory.map((item) => ({
-          ...Model.Info.default(providerID, Model.ID.make(item.id)),
-          capabilities: { tools: toolModels.has(item.id), input: ["text"], output: ["text"] },
-          limit: { context: item.context, output: item.output },
-        })),
+        models,
       });
     });
 
@@ -47,8 +59,10 @@ export default Plugin.define({
       const connection = await ctx.integration.connection.active("connector");
       if (connection) {
         const credential = await ctx.integration.connection.resolve(connection);
-        if (credential?.type !== "key" || typeof credential.metadata?.baseURL !== "string") return undefined;
-        return { identity: JSON.stringify(connection), baseURL: gatewayURL(credential.metadata.baseURL), key: credential.key, connection };
+        const url = credential?.type === "key" && typeof credential.metadata?.baseURL === "string"
+          ? credential.metadata.baseURL : connection.type === "env" ? process.env.CONNECTOR_BASE_URL : undefined;
+        if (credential?.type !== "key" || !url) return undefined;
+        return { identity: JSON.stringify(connection), baseURL: gatewayURL(url), key: credential.key, connection };
       }
       if (!process.env.CONNECTOR_API_KEY || !process.env.CONNECTOR_BASE_URL) return undefined;
       return { identity: "environment", baseURL: gatewayURL(process.env.CONNECTOR_BASE_URL), key: process.env.CONNECTOR_API_KEY };
@@ -114,6 +128,14 @@ export default Plugin.define({
       event.headers.authorization = `Bearer ${active.key}`;
       event.headers["x-opencode-session"] = event.sessionID;
     }, { providerID: "connector" });
+    for (const hook of ["context", "compaction", "generate", "title"] as const) {
+      await ctx.session.hook(hook, (event) => {
+        if (inventory.find((item) => item.id === event.model.id)?.protocol === "responses") {
+          // This explicitly opts into a provider-managed output limit, not a gateway-enforced cap.
+          delete event.options.maxTokens;
+        }
+      }, { providerID: "connector" });
+    }
 
     const controller = new AbortController();
     void (async () => {

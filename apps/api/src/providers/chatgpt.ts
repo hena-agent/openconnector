@@ -4,14 +4,25 @@ import type { ProviderAdapter } from "./contracts.js";
 import type { ResponsesParameters } from "./openai-schemas.js";
 import { compatibleClient, readResponseUsage, upstreamFailure } from "./openai.js";
 
-const supported = new Set(["model", "input", "instructions", "stream", "store"]);
+const supported = new Set(["model", "input", "instructions", "stream", "store", "tools", "tool_choice", "parallel_tool_calls", "include"]);
 function input(body: ResponsesParameters) {
   if (!body.stream || Object.entries(body).some(([key, value]) => !supported.has(key) && value != null)) return;
   const items = typeof body.input === "string" ? [{ type: "message" as const, role: "user" as const, content: body.input }]
     : Array.isArray(body.input) ? body.input : [];
-  if (!items.length || !items.every((item) => ("type" in item ? item.type == null || item.type === "message" : true) &&
-      "role" in item && item.role !== "system" && (!("status" in item) || item.status !== "in_progress"))) return;
-  return { model: body.model, input: items, instructions: body.instructions ?? undefined, stream: true as const, store: false };
+  if (!items.length || !items.every((item) => {
+    if ("status" in item && item.status === "in_progress") return false;
+    if ("type" in item && (item.type === "function_call" || item.type === "function_call_output")) return true;
+    if ("type" in item && item.type === "reasoning") return typeof item.encrypted_content === "string" && !!item.encrypted_content;
+    return ("type" in item ? item.type == null || item.type === "message" : true) &&
+      "role" in item && item.role !== "system";
+  })) return;
+  return {
+    model: body.model, input: items, instructions: body.instructions ?? undefined, stream: true as const, store: false,
+    ...(body.tools?.length ? { tools: body.tools } : {}),
+    ...(body.tool_choice != null ? { tool_choice: body.tool_choice } : {}),
+    ...(body.parallel_tool_calls != null ? { parallel_tool_calls: body.parallel_tool_calls } : {}),
+    ...(body.include?.length ? { include: body.include } : {}),
+  };
 }
 
 export function chatgptProvider(access?: ReturnType<typeof chatgptAccess>, projects?: readonly string[], request?: typeof fetch): ProviderAdapter {
@@ -19,7 +30,7 @@ export function chatgptProvider(access?: ReturnType<typeof chatgptAccess>, proje
   return { text: {
     failure: upstreamFailure,
     responses: {
-      streaming: true, tools: false, outputLimit: "provider-managed",
+      streaming: true, tools: true, outputLimit: "provider-managed",
       supports: (body) => Boolean(input(body)),
       projectError: (projectId) => access && allowed(projectId) ? undefined : {
         status: 403, code: "chatgpt_plan_disabled",

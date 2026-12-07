@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { promisify } from "node:util";
 
-test("OpenCode V2 discovers and calls a model through the plugin", {
+for (const protocol of ["chat", "responses"] as const) test(`OpenCode V2 discovers and calls a ${protocol} model through the plugin`, {
   skip: !process.env.TEST_OPENCODE_V2_CLI ? "set TEST_OPENCODE_V2_CLI to the OpenCode V2 executable" : false,
   timeout: 45_000,
 }, async (t) => {
@@ -23,10 +23,59 @@ test("OpenCode V2 discovers and calls a model through the plugin", {
     if (req.headers.authorization !== "Bearer fixture-key") { res.writeHead(401).end(); return; }
     if (req.method === "GET" && req.url === "/v1/models") {
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ object: "list", data: [{
+      const model = protocol === "chat" ? {
         id: "chat/primary", capability: "chat", available: true,
         connector: { primary: true, chat_completions: true, streaming: true, context_limit: 32768, output_limit: 4096 },
-      }] }));
+      } : {
+        id: "openai/gpt-6.1-terra", provider_model: "gpt-6.1-terra", owned_by: "openai", capability: "chat", available: true,
+        connector: { primary: true, chat_completions: false, streaming: false, responses: true,
+          responses_streaming: true, responses_tools: true, output_limit_managed_by_provider: true, context_limit: null, output_limit: null },
+      };
+      res.end(JSON.stringify({ object: "list", data: [model] }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/responses") {
+      let data = "";
+      for await (const chunk of req) data += chunk;
+      const body = JSON.parse(data);
+      calls.push(`responses keys=${Object.keys(body).join(",")} include=${JSON.stringify(body.include)} input=${JSON.stringify(body.input)} tools=${body.tools?.map((item: { name: string }) => item.name).join(",")}`);
+      const supported = new Set(["model", "input", "instructions", "stream", "store", "tools", "tool_choice", "parallel_tool_calls", "include"]);
+      if (body.model !== "openai/gpt-6.1-terra" || Object.keys(body).some((key) => !supported.has(key)) ||
+          body.store !== false || body.stream !== true || !req.headers["x-opencode-session"]) {
+        res.writeHead(400).end(); return;
+      }
+      const read = body.tools?.find((item: { name: string }) => item.name === "read");
+      const output = body.input?.find((item: { type: string }) => item.type === "function_call_output");
+      if (output) toolReturned ||= JSON.stringify(output.output).includes("PLUGIN_READ_MARKER");
+      const base = { id: "resp_fixture", object: "response", model: body.model, created_at: 1, status: "in_progress",
+        output: [], error: null, incomplete_details: null };
+      const frames: Array<Record<string, unknown>> = [{ type: "response.created", response: base }];
+      if (read && !output && !toolCalled) {
+        toolCalled = true;
+        const field = "filePath" in read.parameters.properties ? "filePath" : "path";
+        const args = JSON.stringify({ [field]: join(directory, "fixture.txt") });
+        const item = { id: "fc_fixture", type: "function_call", call_id: "call_test", name: "read", arguments: args, status: "completed" };
+        frames.push({ type: "response.output_item.added", output_index: 0, item: { ...item, arguments: "", status: "in_progress" } },
+          { type: "response.function_call_arguments.delta", item_id: item.id, output_index: 0, delta: args },
+          { type: "response.function_call_arguments.done", item_id: item.id, output_index: 0, arguments: args },
+          { type: "response.output_item.done", output_index: 0, item },
+          { type: "response.completed", response: { ...base, status: "completed", output: [item],
+            usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } } } });
+      } else {
+        const text = toolReturned ? "CONNECTOR_PLUGIN_OK" : "NO_TOOL";
+        const item = { id: "msg_fixture", type: "message", role: "assistant", status: "completed",
+          content: [{ type: "output_text", text, annotations: [] }] };
+        frames.push({ type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", content: [] } },
+          { type: "response.content_part.added", item_id: item.id, output_index: 0, content_index: 0,
+            part: { type: "output_text", text: "", annotations: [] } },
+          { type: "response.output_text.delta", item_id: item.id, output_index: 0, content_index: 0, delta: text },
+          { type: "response.output_item.done", output_index: 0, item },
+          { type: "response.completed", response: { ...base, status: "completed", output: [item],
+            usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } } } });
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      frames.forEach((frame, index) => res.write(`event: ${frame.type}\ndata: ${JSON.stringify({ ...frame, sequence_number: index })}\n\n`));
+      res.end("data: [DONE]\n\n");
       return;
     }
     if (req.method === "POST" && req.url === "/v1/chat/completions") {
@@ -75,6 +124,9 @@ test("OpenCode V2 discovers and calls a model through the plugin", {
   await writeFile(join(directory, "opencode.json"), JSON.stringify({
     enabled_providers: ["openai"],
     plugins: [{ package: fileURLToPath(new URL("..", import.meta.url)), options: { tools: ["chat/primary"] } }],
+    providers: { openai: { models: { "gpt-6.1-terra": {
+      capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 32768, output: 4096 },
+    } } } },
     permissions: [
       { action: "*", resource: "*", effect: "deny" },
       { action: "read", resource: "fixture.txt", effect: "allow" },
@@ -128,7 +180,8 @@ test("OpenCode V2 discovers and calls a model through the plugin", {
     const response = await fetch(`${origin}/api/model`, { headers: { authorization } });
     if (response.ok) {
       const payload = await response.json() as { data?: Array<{ providerID: string; id: string }> };
-      if (payload.data?.some((model) => model.providerID === "connector" && model.id === "chat/primary")) {
+      if (payload.data?.some((model) => model.providerID === "connector" &&
+          model.id === (protocol === "chat" ? "chat/primary" : "openai/gpt-6.1-terra"))) {
         found = true;
         break;
       }
@@ -164,7 +217,8 @@ test("OpenCode V2 discovers and calls a model through the plugin", {
   await new Promise<void>((done) => api.once("exit", () => done()));
   try {
     const run = promisify(execFile)(process.env.TEST_OPENCODE_V2_CLI!,
-      ["--standalone", "run", "-m", "connector/chat/primary", "Read fixture.txt and report it"], { cwd: directory, env, timeout: 35_000 });
+      ["--standalone", "run", "-m", protocol === "chat" ? "connector/chat/primary" : "connector/openai/gpt-6.1-terra",
+        "Read fixture.txt and report it"], { cwd: directory, env, timeout: 35_000 });
     run.child.stdin?.end();
     const result = await run;
     assert.match(result.stdout, /CONNECTOR_PLUGIN_OK/);
@@ -173,6 +227,6 @@ test("OpenCode V2 discovers and calls a model through the plugin", {
     assert.fail(`${String(error)}\n${detail.stdout}\n${detail.stderr}\n${calls.join("\n")}`);
   }
   assert.ok(calls.some((call) => call.startsWith("GET /v1/models")));
-  assert.ok(calls.some((call) => call.startsWith("POST /v1/chat/completions")));
+  assert.ok(calls.some((call) => call.startsWith(protocol === "chat" ? "POST /v1/chat/completions" : "POST /v1/responses")));
   assert.equal(toolCalled && toolReturned, true);
 });

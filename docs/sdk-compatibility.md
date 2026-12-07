@@ -125,19 +125,25 @@ OpenCode V2에서 `/connect`를 열고 **OpenConnector**를 선택한 다음 게
 입력합니다. 키는 OpenCode의 자격 증명 저장소에 저장되며, 채팅이나 플러그인 설정에 입력하지 않습니다.
 연결 후 `/models`에서 모델을 선택하세요. 서버가 같은 클라이언트들은 같은 연결을 사용합니다.
 
-플러그인은 연결 변경 시와 매분 `/v1/models`를 조회해 사용 가능한 스트리밍 Chat Completions 모델을
+플러그인은 연결 변경 시와 매분 `/v1/models`를 조회해 사용 가능한 스트리밍 Chat Completions 모델과 지원되는 Responses 모델을
 `/models`에 등록합니다. 일시적인 조회 오류에는 마지막 성공 목록을 유지하고 인증 오류에는 목록을 비웁니다.
-HTTPS 주소 또는 로컬 HTTP 주소만 허용합니다. 모델별 도구 지원은 게이트웨이가 확인할 수 없으므로 기본적으로
+HTTPS 주소 또는 로컬 HTTP 주소만 허용합니다. Chat Completions 모델별 도구 지원은 기본적으로
 꺼져 있습니다. **실제로 함수 도구를 지원하는 모델의 대표 ID만** `options.tools`에 넣으세요.
+공급자 관리형 Responses 모델은 OpenCode 카탈로그에서 같은 공급자와 모델의 한도와 도구 지원을 확인할 수
+있을 때만 표시합니다. 이 값은 게이트웨이 강제 한도가 아닙니다. **출력량과 구독 사용량은 공급자가
+관리하며**, OpenCode가 생성하는 출력 상한을 이 경로에 보내지 않습니다.
 대안으로 OpenCode 서버 환경에 `CONNECTOR_BASE_URL`과 `CONNECTOR_API_KEY`를 설정할 수 있습니다.
 저장된 연결이 있으면 환경변수보다 우선합니다.
 OpenCode V2 2.4.5 서버 API와 CLI, 모의 공급자를 사용해 연결 등록과 서버 재시작 없는 모델 검색,
-Chat Completions 스트리밍, 읽기 도구 왕복 및 게이트웨이 사용량 정산을 검증했습니다.
+Chat Completions·Responses 스트리밍, 읽기 도구 왕복 및 게이트웨이 사용량 기록을 모의 검증했습니다.
 Desktop·Web의 실제 입력 화면은 별도 실기 검증이 필요합니다.
 
 `/v1/models`의 텍스트 항목에는 확장 필드 `connector`가 있습니다. `primary`는 대표 호출 ID,
 `chat_completions`와 `streaming`은 게이트웨이 어댑터의 경로 지원, `context_limit`과 `output_limit`은
 게이트웨이에 등록된 한도입니다. 어댑터의 지원은 개별 공급자 모델의 함수 도구 지원을 보장하지 않습니다.
+`responses`, `responses_streaming`, `responses_tools`는 Responses 경로의 어댑터 지원을 표시합니다.
+`output_limit_managed_by_provider`가 참이면 게이트웨이 한도 대신 공급자 한도가 적용되며, 한도를 알 수 없어
+`context_limit`과 `output_limit`은 `null`입니다.
 
 ### 수동 설정
 

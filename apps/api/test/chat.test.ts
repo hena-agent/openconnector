@@ -60,7 +60,8 @@ test("model discovery metadata identifies the preferred chat route without leaki
   assert.equal(primary.length, 1);
   assert.equal(primary[0].capability, "chat");
   assert.deepEqual(primary[0].connector, {
-    primary: true, chat_completions: true, streaming: true, context_limit: 32_768, output_limit: 4096,
+    primary: true, chat_completions: true, streaming: true, responses: true, responses_streaming: true,
+    responses_tools: true, output_limit_managed_by_provider: false, context_limit: 32_768, output_limit: 4096,
   });
   const aliases = models.filter((model: { connector?: { primary: boolean } }) => model.connector && !model.connector.primary);
   assert.ok(aliases.length > 0);
@@ -136,6 +137,11 @@ test("ChatGPT OAuth is opt-in, Responses-only, does not switch billing, and seri
   const access = chatgptAccess(f.pool, f.encryptionKey, mock);
   await assert.rejects(access(other.projectId, id, native, AbortSignal.timeout(1000)));
   providers.set("openai-chatgpt", chatgptProvider(access, [f.project.projectId], mock));
+  const planModel = (await f.endpoint("GET", "/v1/models")).json().data.find((item: { id: string }) => item.id === alias);
+  assert.deepEqual(planModel.connector, {
+    primary: true, chat_completions: false, streaming: false, responses: true, responses_streaming: true,
+    responses_tools: true, output_limit_managed_by_provider: true, context_limit: null, output_limit: null,
+  });
   const body = { model: alias, input: "Hello", stream: true };
   const send = (payload: object, key?: string, path = "/v1/responses") => f.endpoint("POST", path, key, payload);
   assert.equal((await send({ ...call, model: alias }, undefined, "/v1/chat/completions")).json().error.code, "unsupported_endpoint");
@@ -172,6 +178,67 @@ test("ChatGPT OAuth is opt-in, Responses-only, does not switch billing, and seri
     { hostId, clientId: session.clientId, subject: session.subject, revision: previous.revision + 1 });
   await assert.rejects(saveChatgptConnection(f.pool, f.encryptionKey, f.project.projectId, "ChatGPT fixture",
     session, { id, revision: previous.revision }));
+});
+
+test("ChatGPT OAuth streams function calls and replays tool output without changing billing accounts", options, async (t) => {
+  const calls: Array<Record<string, unknown>> = [];
+  const mock: typeof fetch = async (target, init) => {
+    const req = new Request(target, init);
+    assert.equal(req.url, "https://api.openai.com/v1/responses");
+    assert.equal(req.headers.get("authorization"), "Bearer fixture-access");
+    const body = await req.json() as Record<string, unknown>;
+    calls.push(body);
+    const tool = { type: "function_call", id: "fc_fixture", call_id: "call_fixture", name: "read_fixture",
+      arguments: "{\"path\":\"fixture.txt\"}", status: "completed" };
+    const result = { id: "resp_fixture", object: "response", model: providerModel, created_at: 1,
+      status: "completed", output: calls.length === 1 ? [tool] : [],
+      usage: { input_tokens: 8, output_tokens: 3, total_tokens: 11 } };
+    const events = calls.length === 1 ? [
+      { type: "response.output_item.added", output_index: 0, item: { ...tool, arguments: "", status: "in_progress" } },
+      { type: "response.function_call_arguments.delta", item_id: tool.id, output_index: 0, delta: tool.arguments },
+      { type: "response.output_item.done", output_index: 0, item: tool },
+    ] : [];
+    events.push({ type: "response.completed", response: result } as never);
+    return eventStream(events.map((event, index) =>
+      `event: ${event.type}\ndata: ${JSON.stringify({ ...event, sequence_number: index })}\n\n`).join(""));
+  };
+  const providers = new Map(builtinProviders(() => { throw new Error("Unexpected company-key fallback"); }));
+  const f = await fixture(t, mock, {}, providers);
+  const session = { clientId: "oaiapp_fixture", subject: "fixture-subject", hostId: await chatgptHost(f.pool),
+    accessToken: "fixture-access", refreshToken: "fixture-refresh", idToken: "fixture-id",
+    expiresAt: Date.now() + 3_600_000, models: [providerModel] };
+  const connectionId = await saveChatgptConnection(f.pool, f.encryptionKey, f.project.projectId, "ChatGPT", session);
+  await saveCompanyModel(f.pool, f.project.projectId, undefined, {
+    provider: "openai-chatgpt", model: providerModel, connectionId, providerKey: null, modelId: null,
+    inputRate: 0n, outputRate: 0n, cachedInputRate: null, priceVersion: "chatgpt-plan", contextLimit: 1, outputLimit: 1,
+  });
+  providers.set("openai-chatgpt", chatgptProvider(chatgptAccess(f.pool, f.encryptionKey, mock), [f.project.projectId], mock));
+  const request = { model: `openai/${providerModel}`, stream: true, store: false,
+    include: ["reasoning.encrypted_content"],
+    tools: [{ type: "function", name: "read_fixture", parameters: { type: "object", properties: { path: { type: "string" } } } }], tool_choice: "auto" };
+  const first = await f.endpoint("POST", "/v1/responses", undefined, { ...request, input: "Read fixture" });
+  assert.equal(first.statusCode, 200, first.body);
+  assert.match(first.body, /response.function_call_arguments.delta/);
+  const replay = [
+    { type: "message", role: "user", content: "Read fixture" },
+    { type: "reasoning", id: "rs_fixture", summary: [], encrypted_content: "encrypted-fixture" },
+    { type: "function_call", id: "fc_fixture", call_id: "call_fixture", name: "read_fixture", arguments: "{\"path\":\"fixture.txt\"}" },
+    { type: "function_call_output", call_id: "call_fixture", output: "fixture content" },
+  ];
+  const second = await f.endpoint("POST", "/v1/responses", undefined, { ...request, input: replay });
+  assert.equal(second.statusCode, 200, second.body);
+  assert.match(second.body, /response.completed/);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].input, replay);
+  assert.deepEqual(calls[1].tools, request.tools);
+  assert.deepEqual(calls[1].include, request.include);
+  assert.equal(calls[1].store, false);
+  assert.equal((await f.endpoint("POST", "/v1/responses", undefined, { ...request, input: "Hi", max_output_tokens: 100 })).json().error.code,
+    "unsupported_feature");
+  const { rows } = await f.pool.query("SELECT provider,state,reserved_microusd,calculated_microusd FROM requests");
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((row) => row.provider === "openai-chatgpt" && row.state === "settled" &&
+    row.reserved_microusd === null && row.calculated_microusd === null));
 });
 
 test("ChatGPT OAuth workspace connections are shared by projects and workspace models", options, async (t) => {
@@ -1346,6 +1413,96 @@ for (const [name, command] of [
       row.state === "settled" && row.provider_model === providerModel && row.calculated_microusd === "28").length >= 2);
   });
 }
+
+test("OpenCode plugin uses ChatGPT Responses with tool replay through the gateway", {
+  skip: !database || !process.env.TEST_OPENCODE_V2_CLI ? "set TEST_DATABASE_URL and TEST_OPENCODE_V2_CLI" : false,
+  timeout: 40_000,
+}, async (t) => {
+  const dir = await mkdtemp(join(await realpath(process.env.TEST_TEMP_ROOT ?? tmpdir()), "connector-responses-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = join(dir, "tool-fixture.txt");
+  const nativeModel = "gpt-6.1-terra";
+  await writeFile(source, "RESPONSES_READ_MARKER");
+  let invoked = false, replayed = false;
+  const shapes: string[] = [];
+  const mock: typeof fetch = async (target, init) => {
+    const req = new Request(target, init);
+    const body = await req.json() as { model: string; input: Array<{ type?: string; output?: unknown }>;
+      tools?: Array<{ type: string; name: string; parameters: { properties: Record<string, unknown> } }> };
+    shapes.push(`input=${body.input.map((item) => item.type).join(",")} tools=${body.tools?.map((tool) => tool.name).join(",")}`);
+    const read = body.tools?.find((tool) => tool.type === "function" && tool.name === "read");
+    const result = body.input.find((item) => item.type === "function_call_output");
+    if (result) replayed ||= JSON.stringify(result.output).includes("RESPONSES_READ_MARKER");
+    const base = { id: "resp_fixture", object: "response", model: nativeModel, created_at: 1,
+      status: "in_progress", output: [], error: null, incomplete_details: null };
+    const frames: Array<Record<string, unknown>> = [{ type: "response.created", response: base }];
+    if (read && !result && !invoked) {
+      invoked = true;
+      const field = "filePath" in read.parameters.properties ? "filePath" : "path";
+      const args = JSON.stringify({ [field]: source });
+      const item = { id: "fc_fixture", type: "function_call", call_id: "call_fixture", name: "read", arguments: args, status: "completed" };
+      frames.push({ type: "response.output_item.added", output_index: 0, item: { ...item, arguments: "", status: "in_progress" } },
+        { type: "response.function_call_arguments.delta", item_id: item.id, output_index: 0, delta: args },
+        { type: "response.function_call_arguments.done", item_id: item.id, output_index: 0, arguments: args },
+        { type: "response.output_item.done", output_index: 0, item },
+        { type: "response.completed", response: { ...base, status: "completed", output: [item], usage: {
+          input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 },
+        } } });
+    } else {
+      const text = replayed ? "RESPONSES_ROUNDTRIP_OK" : "READY";
+      const item = { id: "msg_fixture", type: "message", role: "assistant", status: "completed",
+        content: [{ type: "output_text", text, annotations: [] }] };
+      frames.push({ type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", content: [] } },
+        { type: "response.content_part.added", item_id: item.id, output_index: 0, content_index: 0,
+          part: { type: "output_text", text: "", annotations: [] } },
+        { type: "response.output_text.delta", item_id: item.id, output_index: 0, content_index: 0, delta: text },
+        { type: "response.output_item.done", output_index: 0, item },
+        { type: "response.completed", response: { ...base, status: "completed", output: [item], usage: {
+          input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 },
+        } } });
+    }
+    return eventStream(frames.map((frame, index) =>
+      `event: ${frame.type}\ndata: ${JSON.stringify({ ...frame, sequence_number: index })}\n\n`).join("") + "data: [DONE]\n\n");
+  };
+  const providers = new Map(builtinProviders(() => { throw new Error("Unexpected company-key fallback"); }));
+  const f = await fixture(t, mock, {}, providers);
+  const session = { clientId: "oaiapp_fixture", subject: "fixture-subject", hostId: await chatgptHost(f.pool),
+    accessToken: "fixture-access", refreshToken: "fixture-refresh", idToken: "fixture-id",
+    expiresAt: Date.now() + 3_600_000, models: [nativeModel] };
+  const connectionId = await saveChatgptConnection(f.pool, f.encryptionKey, f.project.projectId, "ChatGPT", session);
+  await saveCompanyModel(f.pool, f.project.projectId, undefined, {
+    provider: "openai-chatgpt", model: nativeModel, connectionId, providerKey: null, modelId: null,
+    inputRate: 0n, outputRate: 0n, cachedInputRate: null, priceVersion: "chatgpt-plan", contextLimit: 1, outputLimit: 1,
+  });
+  providers.set("openai-chatgpt", chatgptProvider(chatgptAccess(f.pool, f.encryptionKey, mock), [f.project.projectId], mock));
+  const baseURL = `${await f.app.listen({ host: "127.0.0.1", port: 0 })}/v1`;
+  await writeFile(join(dir, "opencode.json"), JSON.stringify({
+    plugins: [fileURLToPath(new URL("../../../packages/opencode-plugin/", import.meta.url))],
+    providers: { openai: { models: { [nativeModel]: {
+      capabilities: { tools: true, input: ["text"], output: ["text"] }, limit: { context: 32768, output: 4096 },
+    } } } },
+    permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "read", resource: "tool-fixture.txt", effect: "allow" }],
+    policies: [{ action: "provider.use", resource: "*", effect: "deny" }, { action: "provider.use", resource: "connector", effect: "allow" },
+      { action: "tool.use", resource: "*", effect: "deny" }, { action: "tool.use", resource: "read:tool-fixture.txt", effect: "allow" }],
+  }));
+  const env = { PATH: process.env.PATH, HOME: dir, XDG_CONFIG_HOME: join(dir, "config"), XDG_DATA_HOME: join(dir, "data"),
+    XDG_STATE_HOME: join(dir, "state"), XDG_CACHE_HOME: join(dir, "cache"), CONNECTOR_API_KEY: f.project.projectKey,
+    CONNECTOR_BASE_URL: baseURL, CI: "1", NO_COLOR: "1" };
+  try {
+    const run = promisify(execFile)(process.env.TEST_OPENCODE_V2_CLI!,
+      ["--standalone", "run", "-m", `connector/openai/${nativeModel}`, "Read tool-fixture.txt, then report the result."],
+      { cwd: dir, env, timeout: 30_000, maxBuffer: 512_000 });
+    run.child.stdin?.end();
+    const result = await run;
+    assert.match(result.stdout, /RESPONSES_ROUNDTRIP_OK/);
+  } catch (error) {
+    const detail = error as { stdout?: string; stderr?: string };
+    assert.fail(`${String(error)}\n${detail.stdout?.slice(-3000)}\n${detail.stderr?.slice(-3000)}\n${shapes.join(" | ")}`);
+  }
+  assert.equal(invoked && replayed, true);
+  const { rows } = await f.pool.query("SELECT provider,state FROM requests");
+  assert.ok(rows.filter((row) => row.provider === "openai-chatgpt" && row.state === "settled").length >= 2);
+});
 
 test("text dispatch uses the registered contract and rejects unsupported features before reserving", options, async (t) => {
   let connections = 0;
