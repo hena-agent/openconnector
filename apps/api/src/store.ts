@@ -109,9 +109,10 @@ export async function listModels(pool: Pool, auth: ProjectAuth, llmOnly = false)
   const { rows } = await pool.query<{
     alias: string; provider_model: string; is_default: boolean; created: number;
     capability: string; provider: string; voice_alias: string | null; payer: string; available: boolean; qualified_only: boolean;
-    qualified_alias: string | null;
+    qualified_alias: string | null; context_limit: number | null; output_limit: number | null;
   }>(`
      SELECT m.alias, m.provider_model, m.effective_is_default AS is_default, m.capability, m.provider, m.voice_alias,m.qualified_only,m.qualified_alias,
+           m.context_limit, m.output_limit,
            c.payer, c.disabled_at IS NULL AS available,
            EXTRACT(EPOCH FROM now())::integer AS created
      FROM effective_project_models m JOIN connections c ON c.id=coalesce(m.byok_connection_id,m.connection_id)

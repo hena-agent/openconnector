@@ -49,6 +49,20 @@ const listSchema = {
   type: "object", required: ["object", "data"],
   properties: { object: { const: "list", type: "string" }, data: { type: "array", items: openObject } },
 };
+const modelListSchema = {
+  ...listSchema,
+  properties: {
+    ...listSchema.properties,
+    data: { type: "array", items: { ...openObject, properties: {
+      connector: { type: "object", description: "Gateway discovery metadata for text models; adapter support does not guarantee model-level tool support.",
+        properties: {
+          primary: { type: "boolean", description: "Preferred project-scoped ID for this model." },
+          chat_completions: { type: "boolean" }, streaming: { type: "boolean" },
+          context_limit: { type: ["integer", "null"] }, output_limit: { type: ["integer", "null"] },
+        } },
+    } } },
+  },
+};
 const budgetResponse = { 402: errorSchema, 404: errorSchema, 429: errorSchema, 502: errorSchema, 503: errorSchema, 504: errorSchema };
 
 function errorBody(code: string, message: string, type = code) {
@@ -146,7 +160,7 @@ export async function createApp(options: AppOptions) {
   }
 
   app.get("/v1/models", {
-    schema: { ...secured, description: "Model IDs enabled for this project. Text models use provider/model when available; previously registered IDs remain valid.", response: { ...errorResponses, 200: listSchema } },
+    schema: { ...secured, description: "Model IDs enabled for this project. Text models use provider/model when available; previously registered IDs remain valid.", response: { ...errorResponses, 200: modelListSchema } },
   }, async (request, reply) => {
     const auth = await getAuth(request, reply);
     if (!auth) return;
@@ -167,6 +181,15 @@ export async function createApp(options: AppOptions) {
           id, object: "model", owned_by: row.provider === "openai-chatgpt" ? "openai" : row.provider, created: row.created,
           provider_model: row.provider_model, capability: row.capability, is_default: row.is_default && id === preferred,
           payer: row.payer, available: row.available && supported && (row.payer !== "byok" || Boolean(options.byokReader)),
+          ...(row.capability === "chat" ? {
+            connector: {
+              primary: id === preferred,
+              chat_completions: Boolean(adapter?.text?.chat && !adapter.text.chat.projectError?.(auth.project_id)),
+              streaming: adapter?.text?.chat?.streaming ?? false,
+              context_limit: row.context_limit,
+              output_limit: row.output_limit,
+            },
+          } : {}),
           ...(row.voice_alias ? { voice: row.voice_alias } : {}),
         }));
       }),
