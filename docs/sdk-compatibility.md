@@ -103,6 +103,44 @@ pnpm --filter @connector/api exec tsx --test --test-name-pattern='SDKs complete'
 
 ## OpenCode
 
+### 자동 모델 동기화 플러그인 (V2)
+
+선택적으로 저장소의 `packages/opencode-plugin` 서버 플러그인을 사용할 수 있습니다.
+`opencode.jsonc`의 `plugins`에 플러그인 **디렉터리의 절대 경로**를 추가하세요.
+패키지는 아직 공개 배포되지 않았으며 저장소에서 `pnpm install`이 필요합니다.
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "/absolute/path/to/the-connector/packages/opencode-plugin",
+      "options": { "tools": ["chat/primary"] }
+    }
+  ]
+}
+```
+
+OpenCode V2에서 `/connect`를 열고 **OpenConnector**를 선택한 다음 게이트웨이 URL과 프로젝트 API 키를
+입력합니다. 키는 OpenCode의 자격 증명 저장소에 저장되며, 채팅이나 플러그인 설정에 입력하지 않습니다.
+연결 후 `/models`에서 모델을 선택하세요. 서버가 같은 클라이언트들은 같은 연결을 사용합니다.
+
+플러그인은 연결 변경 시와 매분 `/v1/models`를 조회해 사용 가능한 스트리밍 Chat Completions 모델을
+`/models`에 등록합니다. 일시적인 조회 오류에는 마지막 성공 목록을 유지하고 인증 오류에는 목록을 비웁니다.
+HTTPS 주소 또는 로컬 HTTP 주소만 허용합니다. 모델별 도구 지원은 게이트웨이가 확인할 수 없으므로 기본적으로
+꺼져 있습니다. **실제로 함수 도구를 지원하는 모델의 대표 ID만** `options.tools`에 넣으세요.
+대안으로 OpenCode 서버 환경에 `CONNECTOR_BASE_URL`과 `CONNECTOR_API_KEY`를 설정할 수 있습니다.
+저장된 연결이 있으면 환경변수보다 우선합니다.
+OpenCode V2 2.4.5 서버 API와 CLI, 모의 공급자를 사용해 연결 등록과 서버 재시작 없는 모델 검색,
+Chat Completions 스트리밍, 읽기 도구 왕복 및 게이트웨이 사용량 정산을 검증했습니다.
+Desktop·Web의 실제 입력 화면은 별도 실기 검증이 필요합니다.
+
+`/v1/models`의 텍스트 항목에는 확장 필드 `connector`가 있습니다. `primary`는 대표 호출 ID,
+`chat_completions`와 `streaming`은 게이트웨이 어댑터의 경로 지원, `context_limit`과 `output_limit`은
+게이트웨이에 등록된 한도입니다. 어댑터의 지원은 개별 공급자 모델의 함수 도구 지원을 보장하지 않습니다.
+
+### 수동 설정
+
 [OpenCode 커스텀 공급자](https://opencode.ai/docs/providers#custom)에 따라 아래 V2 설정을 적용합니다. `modelID`에는 프로젝트의 실제 모델 ID 또는 별칭을 넣고, 토큰 한도와 도구 지원 설정은 사용하는 모델에 맞춥니다. OpenCode 서버 실행 환경에 `CONNECTOR_API_KEY`를 설정합니다.
 
 ```jsonc
@@ -131,4 +169,4 @@ pnpm --filter @connector/api exec tsx --test --test-name-pattern='SDKs complete'
 
 OpenAI JavaScript SDK의 Chat Completions·Responses JSON/SSE, 이미지 Base64/URL, MP3 응답을 통합 테스트에서 확인했습니다. Anthropic·Gemini의 두 텍스트 경로에서는 같은 SDK로 함수 도구를 호출하고 그 결과를 재전송해 후속 답변과 사용량 정산을 모의 검증했습니다. 별도로 Pi 1.6.0, OpenCode 1.19.1 및 **OpenCode V2 2.4.1**에서 실제 CLI로 **Chat Completions 스트리밍 → 읽기 도구 호출 → 결과 반환 → 후속 답변**을 확인했습니다. V2에서는 위와 같은 `modelID` 매핑으로 프로젝트 별칭을 호출하고 게이트웨이 사용량이 정산되는 것까지 확인했습니다. CLI 검증은 Responses나 네이티브 공급자 전송 모드까지 포함하지 않습니다.
 
-`TEST_DATABASE_URL`에 테스트 DB 주소를 설정하고 `TEST_PI_CLI` 또는 `TEST_OPENCODE_CLI`에 설치된 CLI의 절대 경로를 지정한 뒤 `pnpm test`를 실행하면 임시 디렉터리에서 읽기 전용 테스트를 재현할 수 있습니다. V1 OpenCode를 검증할 때만 `TEST_OPENCODE_LEGACY=1`을 추가합니다. 테스트는 공급자 응답을 모의하므로 실제 공급자 키나 유료 호출이 필요하지 않습니다.
+`TEST_DATABASE_URL`에 테스트 DB 주소를 설정하고 `TEST_PI_CLI` 또는 `TEST_OPENCODE_CLI`에 설치된 CLI의 절대 경로를 지정한 뒤 `pnpm test`를 실행하면 임시 디렉터리에서 읽기 전용 테스트를 재현할 수 있습니다. 플러그인을 검증하려면 V2 CLI 경로를 `TEST_OPENCODE_V2_CLI`에 지정합니다. V1 OpenCode를 검증할 때만 `TEST_OPENCODE_LEGACY=1`을 추가합니다. 테스트는 공급자 응답을 모의하므로 실제 공급자 키나 유료 호출이 필요하지 않습니다.

@@ -51,6 +51,27 @@ const functionTool = {
   type: "function", function: { name: "read_fixture", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
 } as const;
 
+test("model discovery metadata identifies the preferred chat route without leaking other projects", options, async (t) => {
+  const f = await fixture(t, async () => { throw new Error("Unexpected generation"); },
+    { contextLimit: 32_768, outputLimit: 4096 });
+  const other = await f.makeProject(undefined, "chat/other");
+  const models = (await f.endpoint("GET", "/v1/models")).json().data;
+  const primary = models.filter((model: { connector?: { primary: boolean } }) => model.connector?.primary);
+  assert.equal(primary.length, 1);
+  assert.equal(primary[0].capability, "chat");
+  assert.deepEqual(primary[0].connector, {
+    primary: true, chat_completions: true, streaming: true, context_limit: 32_768, output_limit: 4096,
+  });
+  const aliases = models.filter((model: { connector?: { primary: boolean } }) => model.connector && !model.connector.primary);
+  assert.ok(aliases.length > 0);
+  const foreign = (await f.endpoint("GET", "/v1/models", other.projectKey)).json().data;
+  assert.equal(foreign.some((model: { id: string }) => model.id === "chat/primary"), false);
+  assert.equal(models.some((model: { id: string }) => model.id === "chat/other"), false);
+  const openapi = (await f.endpoint("GET", "/openapi.json")).json();
+  assert.ok(openapi.paths["/v1/models"].get.responses["200"].content["application/json"].schema
+    .properties.data.items.properties.connector);
+});
+
 test("ChatGPT OAuth is opt-in, Responses-only, does not switch billing, and serializes token rotation", options, async (t) => {
   let refreshes = 0, responses = 0, revocations = 0, planLimited = false;
   const native = providerModel;
@@ -1186,7 +1207,10 @@ for (const provider of ["anthropic", "gemini"] as const) {
   });
 }
 
-for (const [name, command] of [["Pi", process.env.TEST_PI_CLI], ["OpenCode", process.env.TEST_OPENCODE_CLI]] as const) {
+for (const [name, command] of [
+  ["Pi", process.env.TEST_PI_CLI], ["OpenCode", process.env.TEST_OPENCODE_CLI],
+  ["OpenCode plugin", process.env.TEST_OPENCODE_V2_CLI],
+] as const) {
   test(`${name} runs a read-only tool round trip against the gateway`, {
     skip: !database || !command ? "set TEST_DATABASE_URL and the corresponding TEST_*_CLI executable" : false,
     timeout: 40_000,
@@ -1254,6 +1278,27 @@ for (const [name, command] of [["Pi", process.env.TEST_PI_CLI], ["OpenCode", pro
       }));
       args = ["--offline", "--no-session", "--no-extensions", "--no-mcp", "--no-context-files", "--tools", "read", "--mode", "json",
         "--model", `connector/${providerModel}`, "-p", "Read tool-fixture.txt, then report the result."];
+    } else if (name === "OpenCode plugin") {
+      env.CONNECTOR_API_KEY = f.project.projectKey;
+      env.CONNECTOR_BASE_URL = baseURL;
+      const models = (await f.endpoint("GET", "/v1/models")).json().data;
+      const model = models.find((item: { connector?: { primary?: boolean } }) => item.connector?.primary);
+      assert.ok(model?.id);
+      await writeFile(join(dir, "opencode.json"), JSON.stringify({
+        plugins: [{ package: fileURLToPath(new URL("../../../packages/opencode-plugin/", import.meta.url)),
+          options: { tools: [model.id] } }],
+        permissions: [
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "read", resource: "tool-fixture.txt", effect: "allow" },
+        ],
+        policies: [
+          { action: "provider.use", resource: "*", effect: "deny" },
+          { action: "provider.use", resource: "connector", effect: "allow" },
+          { action: "tool.use", resource: "*", effect: "deny" },
+          { action: "tool.use", resource: "read:tool-fixture.txt", effect: "allow" },
+        ],
+      }));
+      args = ["--standalone", "run", "-m", `connector/${model.id}`, "Read tool-fixture.txt, then report the result."];
     } else {
       // The installed legacy CLI is also useful as a wire-compatibility test;
       // the public setup recipe uses the current V2 config.
