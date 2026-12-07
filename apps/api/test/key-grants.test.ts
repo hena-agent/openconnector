@@ -24,20 +24,24 @@ test("key name migration preserves column-scoped privileges for deployment-speci
     await client.query(`CREATE ROLE "${consoleRole}" NOLOGIN`);
     await client.query(`CREATE ROLE "${readerRole}" NOLOGIN`);
     await client.query(`SET search_path TO "${schema}"`);
-    await client.query("CREATE TABLE project_keys (id uuid, project_id uuid, key_hash text, name text)");
-    await client.query(`GRANT SELECT (id, project_id), INSERT (id, project_id, key_hash) ON project_keys TO "${consoleRole}"`);
+    await client.query("CREATE TABLE project_keys (id uuid, project_id uuid, key_hash text, name text, revoked_at timestamptz)");
+    await client.query("CREATE TABLE console_actions (action text CONSTRAINT console_actions_action_check CHECK (action <> ''))");
+    await client.query(`GRANT SELECT (id, project_id), INSERT (id, project_id, key_hash), UPDATE (revoked_at) ON project_keys TO "${consoleRole}"`);
     await client.query(`GRANT SELECT (id, project_id) ON project_keys TO "${readerRole}"`);
     const sql = await readFile(new URL("../migrations/033_project_key_name_grants.sql", import.meta.url), "utf8");
     await client.query(sql);
+    await client.query(await readFile(new URL("../migrations/034_rename_project_keys.sql", import.meta.url), "utf8"));
     const { rows: [row] } = await client.query<{
-      console_read: boolean; console_write: boolean; hash_read: boolean; reader_read: boolean; reader_write: boolean;
+      console_read: boolean; console_write: boolean; hash_read: boolean; reader_read: boolean; reader_write: boolean; console_update: boolean; reader_update: boolean;
     }>(`SELECT
       has_column_privilege($1, 'project_keys', 'name', 'SELECT') AS console_read,
       has_column_privilege($1, 'project_keys', 'name', 'INSERT') AS console_write,
       has_column_privilege($1, 'project_keys', 'key_hash', 'SELECT') AS hash_read,
       has_column_privilege($2, 'project_keys', 'name', 'SELECT') AS reader_read,
-      has_column_privilege($2, 'project_keys', 'name', 'INSERT') AS reader_write`, [consoleRole, readerRole]);
-    assert.deepEqual(row, { console_read: true, console_write: true, hash_read: false, reader_read: true, reader_write: false });
+      has_column_privilege($2, 'project_keys', 'name', 'INSERT') AS reader_write,
+      has_column_privilege($1, 'project_keys', 'name', 'UPDATE') AS console_update,
+      has_column_privilege($2, 'project_keys', 'name', 'UPDATE') AS reader_update`, [consoleRole, readerRole]);
+    assert.deepEqual(row, { console_read: true, console_write: true, hash_read: false, reader_read: true, reader_write: false, console_update: true, reader_update: false });
   } finally {
     await client.query("RESET search_path");
     await client.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);

@@ -16,7 +16,7 @@ GRANT SELECT ON public.workspaces, public.projects, public.project_models, publi
   TO connector_console;
 GRANT UPDATE (monthly_budget_microusd) ON public.workspaces, public.projects TO connector_console;
 GRANT SELECT (id, project_id, created_at, revoked_at, name), INSERT (id, project_id, key_hash, name),
-  UPDATE (revoked_at) ON public.project_keys TO connector_console;
+  UPDATE (revoked_at, name) ON public.project_keys TO connector_console;
 GRANT UPDATE (byok_connection_id) ON public.project_models TO connector_console;
 GRANT SELECT (id, workspace_id, owner_project_id, provider, payer, daily_request_limit, daily_unit_limit, disabled_at),
   INSERT (id, workspace_id, owner_project_id, provider, payer, daily_request_limit, daily_unit_limit, credential),
