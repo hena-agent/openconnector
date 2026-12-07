@@ -172,6 +172,7 @@ code,.mono{font-family:"SFMono-Regular",Menlo,Consolas,monospace;overflow-wrap:a
 button.danger.dialog-destructive{background:var(--danger);border-color:var(--danger);color:white}
 button.danger.dialog-destructive:hover{background:#782327;border-color:#782327}
 .key-action{margin:0 0 1rem}.once{padding-top:1rem;margin:.7rem 0 0;border-color:var(--accent)}.once .buttons{margin-top:.65rem}
+.key-issue-form{margin-bottom:1rem}.key-identity{display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;min-width:0}.key-identity code{color:var(--ink-muted)}
 .quick-base{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem 1rem;margin:1rem 0 .35rem;padding:.65rem .8rem;border:1px solid var(--line);border-radius:5px;background:var(--sidebar)}
 .quick-base strong,.quick-base code{display:block;font-size:.84rem}
 .quick-base code,.quick-example summary code{color:var(--ink-muted)}

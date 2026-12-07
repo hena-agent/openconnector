@@ -90,10 +90,15 @@ test("console setup provisions one key for text, image, and speech, and shows th
     ...common, provider: "elevenlabs", connectionId: voiceConnection, alias: "voice/primary", model: "fixture-voice",
     unitRate: 10n, voiceId: "mockVoice", voiceAlias: "narrator-ko", maxTextLength: 100, maxUnitsPerByte: 1,
   });
-  const projectKey = await issueProjectKey(pool, project);
+  const projectKey = await issueProjectKey(pool, project, "  Backend service  ");
   const before = await projectDetails(pool, project);
+  assert.equal(before.keys[0].name, "Backend service");
+  assert.ok(!("key_hash" in before.keys[0]));
   const otherProject = await createProject(pool, "Other project", before.project.workspace_id);
   const otherKey = await issueProjectKey(pool, otherProject);
+  assert.equal((await projectDetails(pool, otherProject)).keys[0].name, null);
+  await assert.rejects(issueProjectKey(pool, project, "x".repeat(81)), RangeError);
+  await assert.rejects(issueProjectKey(pool, project, "bad\u0001name"), RangeError);
   assert.deepEqual(await listCompanyConnections(pool, otherProject), []);
   await assert.rejects(saveCompanyModel(pool, otherProject, undefined, textModel), ConsoleNotFound);
   assert.equal(before.routes.filter((route) => route.connection_id === textConnection).length, 2);

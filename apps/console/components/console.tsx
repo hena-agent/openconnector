@@ -663,8 +663,8 @@ export function Keys({ locale, data, apiBase, byok, canManageProviders = true }:
   const project = data.project.id;
   return <><Title title={labels(locale).keys} desc={t("앱에 OpenConnector 프로젝트 키를 사용하세요. 공급자 키는 앱에 넣지 않습니다.", "Use an OpenConnector project key in your app. Do not put provider keys in clients.")} />
   <section className="panel"><IssueKey key={project} locale={locale} project={project} />
-  {data.keys.length ? <ul className="rows">{data.keys.map((k) => <li key={k.id}><code>{short(k.id)}</code><time dateTime={k.created_at.toISOString()}>{clock(k.created_at,locale)}</time>
-  {k.revoked_at ? <span className="status">{t("폐기됨", "Revoked")}</span> : <RowMenu label={`${t("키 관리", "Manage key")}: ${short(k.id)}`}>
+  {data.keys.length ? <ul className="rows">{data.keys.map((k) => <li key={k.id}><span className="key-identity">{k.name && <strong>{k.name}</strong>}<code>{short(k.id)}</code></span><time dateTime={k.created_at.toISOString()}>{clock(k.created_at,locale)}</time>
+  {k.revoked_at ? <span className="status">{t("폐기됨", "Revoked")}</span> : <RowMenu label={`${t("키 관리", "Manage key")}: ${k.name ? `${k.name} · ` : ""}${short(k.id)}`}>
     <RowAction destructive action={update.bind(null,locale,project,"revoke-key")} fields={{key_id: k.id}}><Unplug />{t("키 폐기", "Revoke key")}</RowAction>
   </RowMenu>}</li>)}</ul> : <p className="empty">{t("발급된 키가 없습니다.", "No API keys issued yet.")}</p>}
    </section><QuickStart key={project} locale={locale} project={project} routes={data.routes} apiBase={apiBase} byok={byok}
