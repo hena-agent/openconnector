@@ -5,7 +5,7 @@ import type { ByokWriter, ProviderId } from "../byok.js";
 import { hashProjectKey, newProjectKey } from "../secrets.js";
 import { insertCompanyConnection } from "../company-connections.js";
 import { decisionModels, jevInputRate, providerCatalog, qualifiedTextModelId, supportsWorkloadIdentity, validModelRouting, validProviderApiKey, workloadProfileName, type AuthMode, type Capability, type ChatProviderId, type DecisionProviderId } from "../providers/catalog.js";
-import { lockWorkspace, recentUsage, transaction } from "../store.js";
+import { budgetChargeSql, lockWorkspace, recentUsage, transaction } from "../store.js";
 import type { UsageFilter } from "../store.js";
 import type { Pricing } from "../money.js";
 
@@ -350,6 +350,16 @@ export async function projectDetails(pool: Pool, id: string, usageFilter?: Usage
     ),
   ]);
   return { project, routes: routes.rows, keys: keys.rows, spend: spend.rows[0], usage, audit: auditTrail.rows };
+}
+
+export async function workspaceBalances(pool: Pool, ids: string[]) {
+  const { rows } = await pool.query<{ id: string; remaining: string }>(`
+    SELECT w.id, greatest(0, w.monthly_budget_microusd - coalesce(sum(${budgetChargeSql}),0))::text AS remaining
+    FROM workspaces w LEFT JOIN requests r ON r.workspace_id=w.id AND r.payer='company'
+      AND r.budget_month=date_trunc('month',now() AT TIME ZONE 'UTC')::date
+    WHERE w.id=ANY($1::uuid[]) GROUP BY w.id
+  `, [ids]);
+  return rows;
 }
 
 export async function createProject(pool: Pool, name: string, parent: string | null, budget = 10_000_000n) {

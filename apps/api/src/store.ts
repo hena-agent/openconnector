@@ -143,6 +143,10 @@ export async function lockBudget(client: PoolClient, auth: ProjectAuth) {
   return limits;
 }
 
+export const budgetChargeSql = `CASE WHEN state = 'not_sent' THEN 0
+  WHEN state = 'settled' THEN coalesce(confirmed_microusd, calculated_microusd, reserved_microusd)
+  ELSE reserved_microusd END`;
+
 export async function ensureBudget(
   client: PoolClient, auth: ProjectAuth, limits: Awaited<ReturnType<typeof lockBudget>>, payer: Route["payer"], estimate: bigint | null,
 ) {
@@ -150,20 +154,25 @@ export async function ensureBudget(
     SELECT date_trunc('month', utc)::date::text AS month, utc::date::text AS day
     FROM (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS utc) t
   `);
-  if (payer === "company" && estimate !== null) {
-    const { rows: [total] } = await client.query<{ workspace_total: string; project_total: string }>(`
+  const projectLimit = BigInt(limits.project_budget);
+  const workspaceLimit = BigInt(limits.workspace_budget);
+  if (!projectLimit) throw new BudgetExceeded("Project budget is set to $0.");
+  if (!workspaceLimit) throw new BudgetExceeded("Workspace budget is set to $0.");
+  const { rows: [total] } = await client.query<{ workspace_total: string; project_total: string }>(`
         SELECT coalesce(sum(amount), 0) AS workspace_total,
                coalesce(sum(amount) FILTER (WHERE project_id = $2), 0) AS project_total
         FROM (
-          SELECT project_id,
-            CASE WHEN state = 'not_sent' THEN 0
-                 WHEN state = 'settled' THEN coalesce(confirmed_microusd, calculated_microusd, reserved_microusd)
-                 ELSE reserved_microusd END AS amount
+          SELECT project_id, ${budgetChargeSql} AS amount
           FROM requests WHERE workspace_id = $1 AND budget_month = $3 AND payer = 'company'
         ) monthly
     `, [auth.workspace_id, auth.project_id, period.month]);
-    if (BigInt(total.workspace_total) + estimate > BigInt(limits.workspace_budget) ||
-        BigInt(total.project_total) + estimate > BigInt(limits.project_budget)) throw new BudgetExceeded();
+  const projectRemaining = projectLimit - BigInt(total.project_total);
+  const workspaceRemaining = workspaceLimit - BigInt(total.workspace_total);
+  if (projectRemaining <= 0n) throw new BudgetExceeded("Monthly project budget exhausted.");
+  if (workspaceRemaining <= 0n) throw new BudgetExceeded("Monthly workspace budget exhausted.");
+  if (payer === "company" && estimate !== null) {
+    if (estimate > projectRemaining) throw new BudgetExceeded("Insufficient remaining project budget for this request.");
+    if (estimate > workspaceRemaining) throw new BudgetExceeded("Insufficient remaining workspace budget for this request.");
   }
   return period;
 }

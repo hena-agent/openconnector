@@ -4,9 +4,9 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import * as Select from "@radix-ui/react-select";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Check, ChevronDown, Folder, Globe, List, PanelsTopLeft, Plus } from "lucide-react";
-import { words, type Locale } from "../lib/locale";
+import { dollars, words, type Locale } from "../lib/locale";
 
 const glyphs = { folder: Folder, workspace: PanelsTopLeft, chevron: ChevronDown, check: Check, plus: Plus, list: List, globe: Globe };
 
@@ -107,15 +107,25 @@ export function ProjectSwitcher({ locale, options, selected, allHref }: {
   </Menu.Root>;
 }
 
-export function WorkspacePicker({ locale, workspaces, workspace, allowNew = true }: {
+export function WorkspacePicker({ locale, workspaces, workspace, budgets, allowNew = true }: {
+  budgets: Record<string, { remaining: string; editable: boolean }>;
   locale: Locale; workspaces: string[]; workspace?: string; allowNew?: boolean;
 }) {
   const t = words(locale);
-  return <PickerSelect key={workspace ?? workspaces[0]} label={t("워크스페이스", "Workspace")} name="workspace" value={workspace ?? workspaces[0] ?? "new"} badge="workspace">
+  const [selected, select] = useState(workspace ?? workspaces[0] ?? "new");
+  const budget = selected === "new" ? { remaining: "25000000", editable: true } : budgets[selected];
+  return <><PickerSelect label={t("워크스페이스", "Workspace")} name="workspace" value={selected} onChange={select} badge="workspace">
     {workspaces.map((workspace) => <PickerOption key={workspace} value={workspace} label={workspace.slice(0, 8)} icon="workspace" />)}
     {allowNew && workspaces.length > 0 && <Select.Separator className="picker-separator" />}
     {allowNew && <PickerOption value="new" label={t("새 워크스페이스", "New workspace")} icon="plus" />}
-  </PickerSelect>;
+  </PickerSelect>
+    <p className="help" aria-live="polite">{t("워크스페이스 잔액", "Workspace remaining")}: {dollars(budget.remaining)}
+      {budget.remaining === "0" && t(" · 워크스페이스 한도를 높여야 AI 요청을 보낼 수 있습니다.", " · Increase the workspace limit to enable AI requests.")}</p>
+    {budget.editable ? <>
+      <label>{t("프로젝트 월 예산 (USD)", "Monthly project budget (USD)")}<input name="amount" required inputMode="decimal" pattern="[0-9]{1,9}([.][0-9]{1,6})?" defaultValue="10.00" /></label>
+      <p className="help">{t("어느 한쪽이라도 잔액이 $0이면 구독과 BYOK를 포함한 모든 새 AI 요청이 차단됩니다.", "A $0 balance in either budget blocks all new AI requests, including subscriptions and BYOK.")}</p>
+    </> : <p className="help">{t("프로젝트 예산은 $0으로 시작합니다. 소유자가 예산을 설정해야 AI 요청을 보낼 수 있습니다.", "The project starts at $0. An owner must set its budget to enable AI requests.")}</p>}
+  </>;
 }
 
 export function FilterPicker({ label, name, value, options, placeholder }: {
@@ -126,13 +136,14 @@ export function FilterPicker({ label, name, value, options, placeholder }: {
   </PickerSelect>;
 }
 
-function PickerSelect({ label, name, value, badge, children, placeholder }: {
+function PickerSelect({ label, name, value, badge, children, placeholder, onChange }: {
+  onChange?: (value: string) => void;
   label: string; name: string; value?: string; badge?: keyof typeof glyphs; children: React.ReactNode; placeholder?: string;
 }) {
   const id = useId();
   return <div className="workspace-picker">
     <label htmlFor={id}>{label}</label>
-    <Select.Root name={name} defaultValue={value} required>
+    <Select.Root name={name} defaultValue={value} onValueChange={onChange} required>
       <Select.Trigger id={id} className="picker-trigger">
         {badge && <span className="picker-badge"><Glyph name={badge} /></span>}
         <span className="picker-name"><Select.Value placeholder={placeholder} /></span>

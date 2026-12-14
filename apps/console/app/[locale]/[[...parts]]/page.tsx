@@ -1,8 +1,8 @@
-import { listCompanyConnections, listProjects, listWorkspaceConnections, listWorkspaceModels, listWorkspaces, projectDetails, ConsoleNotFound } from "@connector/api/console-store";
+import { listCompanyConnections, listProjects, listWorkspaceConnections, listWorkspaceModels, listWorkspaces, projectDetails, workspaceBalances, ConsoleNotFound } from "@connector/api/console-store";
 import { notFound, redirect } from "next/navigation";
 import { accessOnly, authenticated, canStoreCompany, configuredApiBase, db, environment, inviteMode, localMode, requireScope, requireSession, userSession, validId, vault, workspaceRoles } from "../../../lib/server";
 import { isLocale, url, words, workspaceConnectionsUrl } from "../../../lib/locale";
-import { Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash, WorkspaceList } from "../../../components/console";
+import { BudgetNotice, Environment, Keys, Login, Overview, Projects, Routing, Shell, Usage, Flash, WorkspaceList } from "../../../components/console";
 import type { Section } from "../../../lib/locale";
 import { readUsageFilter } from "../../../lib/usage";
 import { localOAuthPreview } from "../../../lib/origin";
@@ -101,10 +101,13 @@ export default async function Page({ params, searchParams }: {
     if (!workspaces.length) redirect(hosted ? `/${locale}/invitations` : workspaceConnectionsUrl(locale));
     const workspace = workspaces.find((id) => id === query.workspace);
     const shown = hosted && workspace ? projects.filter(p => p.workspace_id === workspace) : projects;
-    const writable = roles && workspaces.filter(workspace => roles.get(workspace) !== "viewer");
+    const writable = workspaces.filter(workspace => !hosted || roles?.get(workspace) === "owner" || roles?.get(workspace) === "admin");
+    const create = query.create === "1" || !!query.provider || !shown.length;
+    const balances = create ? await workspaceBalances(db(), writable) : [];
     return <Shell locale={locale} active="projects" projects={projects} workspace={workspace}
       canManageProviders={!hosted || Boolean(workspace && roles?.get(workspace) === "owner")}>
-      {flash}<Projects locale={locale} projects={shown} workspaces={workspaces} workspace={workspace} writable={writable} provider={one(query.provider)} create={query.create === "1" || !!query.provider} />
+      {flash}<Projects locale={locale} projects={shown} workspace={workspace} writable={writable} provider={one(query.provider)} create={create}
+        budgets={Object.fromEntries(balances.map(({ id, remaining }) => [id, { remaining, editable: !hosted || roles?.get(id) === "owner" }]))} />
     </Shell>;
   }
   if (group === "workspaces" && parts.length === 1) {
@@ -148,6 +151,7 @@ export default async function Page({ params, searchParams }: {
   const planModels = chatgpt ? await chatgptInventory(db(), id).catch(() => []) : [];
   return <Shell locale={locale} active={section} project={id} projects={projects} canWrite={canWrite} canManageProviders={owner}>
     {flash}
+    {section !== "usage" && <BudgetNotice locale={locale} data={details} owner={owner} />}
     {section === "overview" && <Overview locale={locale} data={details} canWrite={canWrite} canManageProviders={owner} />}
     {section === "providers" && <Routing locale={locale} routes={details.routes} workspace={details.project.workspace_id} project={id}
       connections={connections} workspaceConnections={workspaceConnections} company={company} byok={byok}

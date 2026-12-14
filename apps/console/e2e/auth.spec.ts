@@ -154,8 +154,14 @@ test.describe("public signup", () => {
     expect((await page.goto(`${consoleURL}/en/workspaces/${workspace}/members`))?.status()).toBe(404);
     await page.goto(`${consoleURL}/en/projects`);
     await page.getByLabel("Project name").fill("Starter project");
+    const budget = page.getByLabel("Monthly project budget (USD)");
+    await expect(budget).toHaveValue("10.00");
+    await expect(page.getByText(/Workspace remaining: \$0.00/)).toBeVisible();
+    await budget.fill("12.50");
     await page.getByRole("button", { name: "Create project" }).click();
     await expect(page.getByRole("heading", { name: "Starter project" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Monthly budget remaining/ })).toContainText("$12.50");
+    await expect(page.getByRole("link", { name: "Edit budgets" })).toBeVisible();
     await page.getByRole("link", { name: "Account", exact: true }).click();
     const password = "Fixture-only account passphrase";
     await page.getByLabel("New password", { exact: true }).fill(password);

@@ -247,11 +247,17 @@ test("create a project, copy its quick start, and review a gateway request and b
   await page.getByRole("navigation", { name: "사이드 메뉴" }).getByRole("link", { name: "프로젝트", exact: true }).click();
   await page.getByRole("link", { name: "프로젝트 추가", exact: true }).click();
   await page.getByLabel("프로젝트 이름").fill("Second project");
+  await expect(page.getByText(/워크스페이스 잔액: \$24.999972/)).toBeVisible();
+  await page.getByLabel("프로젝트 월 예산 (USD)").fill("0");
   await page.getByRole("button", { name: "프로젝트 만들기" }).click();
   await expect(page.getByRole("heading", { name: "공급자 및 모델" })).toBeVisible();
   await expect(page.getByRole("region", { name: "공급자 연결" }).getByText("Primary text team", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "예산 변경", exact: true }).click();
+  await expect(page.getByText(/월 한도가 \$0입니다/)).toBeVisible();
   await page.getByRole("link", { name: "API 키", exact: true }).click();
-  await expect(quickStart.getByRole("link", { name: "기본 모델 설정" })).toHaveCount(2);
+  for (const capability of ["image", "speech", "decision"]) {
+    await expect(quickStart.locator(`a[href$="?type=${capability}"]`)).toHaveText("기본 모델 설정");
+  }
   await expect(quickStart.locator("pre", { hasText: "/chat/completions" })).toContainText('"model":"workspace-text"');
   await page.getByRole("button", { name: /현재 프로젝트/ }).click();
   await page.getByRole("menuitem", { name: "Browser onboarding" }).click();

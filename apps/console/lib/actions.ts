@@ -13,7 +13,7 @@ import { usdMicros } from "@connector/api/money";
 import { decisionModels, isDecisionProvider, isProviderId, providerCatalog, supportsCapability, validModelRouting, validProviderApiKey, type AuthMode, type ProviderId } from "@connector/api/provider-catalog";
 import { verifyProviderApiKey } from "@connector/api/verify-api-key";
 import { isCapability, isLocale, url, workspaceConnectionsUrl, type Locale, type Section } from "./locale";
-import { activeSessionId, adminKey, companyKey, db, endSession, inviteMode, requireScope, requireSession, signIn, validId, vault } from "./server";
+import { activeSessionId, adminKey, companyKey, db, endSession, hasScope, inviteMode, requireScope, requireSession, signIn, validId, vault } from "./server";
 import { emailAddress, sendLoginLink, signupEnabled } from "./auth";
 import { DeviceLoginUnavailable, pollChatgptDevice, startChatgpt, startChatgptDevice, startWorkspaceChatgptDevice } from "./chatgpt";
 import { disconnectChatgpt, disconnectWorkspaceChatgpt } from "@connector/api/chatgpt-connections";
@@ -225,8 +225,9 @@ export async function addProject(locale: Locale, form: FormData) {
     const parent = field(form, "workspace");
     if (inviteMode() && parent === "new") throw new Invalid();
     if (parent !== "new") await requireScope(locale, { workspace: id(parent) }, "write");
-    project = await createProject(db(), name(field(form, "name")), parent === "new" ? null : id(parent),
-      inviteMode() ? 0n : undefined);
+    const owner = !inviteMode() || await hasScope({ workspace: parent }, "owner");
+    const budget = owner ? amount(field(form, "amount")) : 0n;
+    project = await createProject(db(), name(field(form, "name")), parent === "new" ? null : id(parent), budget);
   } catch (error) {
     redirect(`${url(locale, "projects")}?error=${reason(error)}`);
   }
