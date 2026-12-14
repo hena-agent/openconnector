@@ -165,8 +165,8 @@ export function Login({ locale, error, notice, mode = "login" }: Localized & {
     </section>
   </main>;
 }
-export function Projects({ locale, projects, workspaces, workspace, provider, create, writable = workspaces }: Localized & {
-  projects: ProjectSummary[]; workspaces: string[]; workspace?: string; provider?: string; create: boolean; writable?: string[];
+export function Projects({ locale, projects, budgets, workspace, provider, create, writable }: Localized & {
+  projects: ProjectSummary[]; budgets: Record<string, { remaining: string; editable: boolean }>; workspace?: string; provider?: string; create: boolean; writable: string[];
 }) {
   const t = words(locale);
   const hosted = inviteMode();
@@ -180,7 +180,7 @@ export function Projects({ locale, projects, workspaces, workspace, provider, cr
        {canCreate && (create || !projects.length) && <section className="panel compact" id="new-project"><h2>{t("새 프로젝트", "New project")}</h2><form action={addProject.bind(null, locale)} className="form">
         {provider && isProviderId(provider) && <input type="hidden" name="provider" value={provider} />}
         <label>{t("프로젝트 이름", "Project name")}<input name="name" maxLength={80} required /></label>
-         <WorkspacePicker locale={locale} workspaces={writable} workspace={workspace && writable.includes(workspace) ? workspace : undefined} allowNew={!hosted} />
+         <WorkspacePicker key={workspace ?? writable[0]} locale={locale} budgets={budgets} workspaces={writable} workspace={workspace && writable.includes(workspace) ? workspace : undefined} allowNew={!hosted} />
         <button className="primary">{t("프로젝트 만들기", "Create project")}</button>
       </form></section>}</>;
 }
@@ -224,6 +224,18 @@ export function WorkspaceList({ locale, projects, workspaces, roles }: Localized
 function remaining(limit: string, calculated: string, reserved: string) {
   const result = BigInt(limit) - BigInt(calculated) - BigInt(reserved);
   return dollars(result > 0n ? result : 0n);
+}
+export function BudgetNotice({ locale, data, owner }: Localized & { data: Data; owner: boolean }) {
+  const t = words(locale);
+  const workspaceBlocked = BigInt(data.spend.workspace_settled) + BigInt(data.spend.workspace_reserved) >= BigInt(data.project.workspace_budget);
+  const projectBlocked = BigInt(data.spend.settled) + BigInt(data.spend.reserved) >= BigInt(data.project.project_budget);
+  if (!workspaceBlocked && !projectBlocked) return null;
+  return <p className="alert">
+      {workspaceBlocked && t("워크스페이스 잔액이 $0입니다. ", "Workspace balance is $0. ")}
+      {projectBlocked && t("프로젝트 잔액이 $0입니다. ", "Project balance is $0. ")}
+      {t("모든 새 AI 요청이 차단됩니다. ", "All new AI requests are blocked. ")}
+      <Link href={url(locale, "usage", data.project.id)}>{owner ? t("예산 변경", "Edit budgets") : t("예산 확인", "View budgets")}</Link>
+    </p>;
 }
 export function Overview({ locale, data, canWrite = true, canManageProviders = true }: Localized & {
   data: Data; canWrite?: boolean; canManageProviders?: boolean;
@@ -674,10 +686,11 @@ function Budget({ locale, project, target, limit, settled, reserved, editable }:
   const t = words(locale);
   const used = BigInt(settled) + BigInt(reserved);
   const ceiling = BigInt(limit);
-  const fill = ceiling > 0n ? Number(100n * (used < ceiling ? used : ceiling) / ceiling) : Number(used > 0n) * 100;
+  const fill = ceiling > 0n ? Number(100n * (used < ceiling ? used : ceiling) / ceiling) : 100;
   const title = target === "project" ? t("프로젝트 예산", "Project budget") : t("워크스페이스 예산", "Workspace budget");
   return <section className="panel"><h2>{title}</h2><p className="amount">{remaining(limit,settled,reserved)} <small>/ {dollars(limit)}</small></p>
     <meter min={0} max={100} value={fill} aria-label={title} />
+    {used >= ceiling && <p className="alert">{ceiling === 0n ? t("월 한도가 $0입니다.", "Monthly limit is $0.") : t("이번 달 예산을 모두 사용했습니다.", "Monthly budget exhausted.")} {t("새 AI 요청이 차단됩니다.", "New AI requests are blocked.")}</p>}
     <p className="help">{t("사용", "Used")} {dollars(settled)} · {t("예약", "Reserved")} {dollars(reserved)}</p>
     {editable && <form className="inline" action={update.bind(null,locale,project,"budget")}>
       <input type="hidden" name="target" value={target} /><label>{t("월 한도 (USD)", "Monthly limit (USD)")}<input name="amount" inputMode="decimal" required defaultValue={dollars(limit,false)} /></label><button>{t("저장", "Save")}</button>
@@ -707,7 +720,7 @@ export function Usage({ locale, data, filters, projectBudget = true, workspaceBu
     company_connection_created:t("공급자 연결 추가","Provider connection added"),
     company_connection_rotated:t("공급자 API 키 교체","Provider API key rotated"),
   };
-  return <><Title title={labels(locale).usage} desc={t("운영 계정의 월 예산과 최근 요청을 확인합니다. 시간 기준은 UTC입니다.", "Review the managed account's monthly budget and recent requests. Times are in UTC.")} />
+  return <><Title title={labels(locale).usage} desc={t("두 예산에 모두 잔액이 있어야 새 AI 요청을 보낼 수 있습니다. ChatGPT 구독과 BYOK는 예산을 차감하지 않습니다. 시간 기준은 UTC입니다.", "New AI requests require a positive balance in both budgets. ChatGPT subscriptions and BYOK do not consume budget. Times are in UTC.")} />
   <div className="columns even"><Budget locale={locale} project={data.project.id} target="project" limit={data.project.project_budget} settled={raw.settled} reserved={raw.reserved} editable={projectBudget} />
   <Budget locale={locale} project={data.project.id} target="workspace" limit={data.project.workspace_budget} settled={raw.workspace_settled} reserved={raw.workspace_reserved} editable={workspaceBudget} /></div>
   <section className="panel" aria-labelledby="recent-requests">

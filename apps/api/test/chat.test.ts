@@ -144,6 +144,11 @@ test("ChatGPT OAuth is opt-in, Responses-only, does not switch billing, and seri
   });
   const body = { model: alias, input: "Hello", stream: true };
   const send = (payload: object, key?: string, path = "/v1/responses") => f.endpoint("POST", path, key, payload);
+  await f.pool.query("UPDATE workspaces SET monthly_budget_microusd=0 WHERE id=$1", [auth.workspace_id]);
+  const blocked = await send(body);
+  assert.equal(blocked.statusCode, 402);
+  assert.equal(blocked.json().error.message, "Workspace budget is set to $0.");
+  await f.pool.query("UPDATE workspaces SET monthly_budget_microusd=5000 WHERE id=$1", [auth.workspace_id]);
   assert.equal((await send({ ...call, model: alias }, undefined, "/v1/chat/completions")).json().error.code, "unsupported_endpoint");
   assert.equal((await send({ ...body, stream: false })).json().error.code, "unsupported_feature");
   assert.equal((await send({ ...body, max_output_tokens: 20 })).json().error.code, "unsupported_feature");
@@ -1626,6 +1631,12 @@ test("an in-flight reservation blocks a second project before calling the provid
     const blocked = await f.endpoint("POST", "/v1/chat/completions", second.projectKey, call);
     assert.equal(blocked.statusCode, 402);
     assert.equal(blocked.json().error.code, "budget_exceeded");
+    assert.equal(blocked.json().error.message, "Insufficient remaining workspace budget for this request.");
+    await f.pool.query(`UPDATE workspaces SET monthly_budget_microusd =
+      (SELECT reserved_microusd FROM requests WHERE workspace_id=$1) WHERE id=$1`, [f.project.workspaceId]);
+    const exhausted = await f.endpoint("POST", "/v1/chat/completions", second.projectKey, call);
+    assert.equal(exhausted.json().error.message, "Monthly workspace budget exhausted.");
+    await f.pool.query("UPDATE workspaces SET monthly_budget_microusd=1500 WHERE id=$1", [f.project.workspaceId]);
     assert.equal(calls, 1);
   } finally {
     release();

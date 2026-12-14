@@ -102,14 +102,15 @@ export async function createApp(options: AppOptions) {
   await app.register(swagger, {
     openapi: {
       openapi: "3.1.0",
-      info: { title: "OpenConnector", version: "0.1.0" },
+      info: { title: "OpenConnector", version: "0.1.0",
+        description: "All new generation requests, including ChatGPT subscriptions and BYOK, require positive remaining monthly project and workspace budgets. Only company usage consumes budget. HTTP 402 budget_exceeded identifies a zero limit, exhausted balance or insufficient reservation capacity." },
       components: { securitySchemes: { projectKey: { type: "http", scheme: "bearer" } } },
     },
   });
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof RevokedKey) return failure(reply, 401, "invalid_api_key", "A valid project API key is required.");
-    if (error instanceof BudgetExceeded) return failure(reply, 402, "budget_exceeded", "The maximum request cost exceeds the remaining monthly budget.");
+    if (error instanceof BudgetExceeded) return failure(reply, 402, "budget_exceeded", error.message);
     if (error instanceof ByokQuotaExceeded) return failure(reply, 429, "byok_quota_exceeded", "The project BYOK daily limit was reached.");
     if (error instanceof ConnectionUnavailable) return failure(reply, 503, "connection_unavailable", "The selected provider connection is unavailable.");
     const detail = error as {

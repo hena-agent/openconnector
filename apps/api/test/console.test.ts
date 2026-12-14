@@ -193,6 +193,11 @@ test("admin isolation and project BYOK limits, rotation, revocation, and queue h
   assert.deepEqual(sent, []);
   readerDown = false;
   assert.equal((await post("budget", { target: "project", amount: "0" })).statusCode, 303);
+  const blocked = await chat();
+  assert.equal(blocked.statusCode, 402);
+  assert.equal(blocked.json().error.message, "Project budget is set to $0.");
+  assert.deepEqual(sent, []);
+  assert.equal((await post("budget", { target: "project", amount: "0.000001" })).statusCode, 303);
   const responses = await Promise.all([chat(), chat()]);
   assert.deepEqual(responses.map((r) => r.statusCode).sort(), [200, 429]);
   assert.equal(responses.find((r) => r.statusCode === 429)!.json().error.code, "byok_quota_exceeded");
@@ -214,7 +219,7 @@ test("admin isolation and project BYOK limits, rotation, revocation, and queue h
   assert.equal(sent.at(-1), "Bearer test-company-only-credential");
   assert.equal((await post("use-company", { provider: "openai", connection: rotated.id })).statusCode, 303);
   assert.deepEqual(await readProviderSetup(pool, p.projectId, "openai"), { ...activeSetup, payer: "company" });
-  assert.equal((await chat()).statusCode, 402, "company budget applies only after an explicit switch");
+  assert.equal((await chat()).statusCode, 402, "company reservation exceeds the positive balance");
 
   const imageConfig = { ...form, provider: "seedream", provider_key: "test-user-image-credential", request_limit: "5", unit_limit: "5" };
   assert.equal((await post("connect-byok", imageConfig)).statusCode, 303);

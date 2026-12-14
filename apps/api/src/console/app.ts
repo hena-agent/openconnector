@@ -193,7 +193,7 @@ export async function createConsoleApp(options: {
   app.post("/projects", async (request, reply) => {
     const name = label(field(request, "name"), 80, "프로젝트 이름을 1~80자로 입력하세요.");
     const workspace = field(request, "workspace");
-    const id = await createProject(pool, name, workspace === "new" ? null : asId(workspace));
+    const id = await createProject(pool, name, workspace === "new" ? null : asId(workspace), money(field(request, "amount")));
     return reply.code(303).redirect(`/projects/${id}/providers?notice=project-created`);
   });
   app.get<{ Querystring: { project?: string } }>("/settings", async (request, reply) => {
