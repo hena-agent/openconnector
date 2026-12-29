@@ -10,6 +10,7 @@ case "$1:${OPENCONNECTOR_SERVICE:-api}" in
     exec node apps/console/launch.mjs start
     ;;
   migrate:api)
+    export CONNECTOR_RUNTIME_DATABASE_URL="${DATABASE_URL:?Set DATABASE_URL}"
     export DATABASE_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:?Set DATABASE_URL}}"
     exec node apps/api/dist/src/cli.js migrate
     ;;

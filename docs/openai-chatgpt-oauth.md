@@ -38,6 +38,11 @@ curl --no-buffer --fail-with-body http://127.0.0.1:3000/v1/responses \
   --data '{"model":"openai/gpt-6.2-sol","input":"짧게 인사해 주세요.","stream":true}'
 ```
 
+마이그레이션 `036`부터 갱신된 토큰은 프로젝트 연결과 로그인 버전을 확인하는
+`refresh_chatgpt_connection` 함수로 저장한다. 별도 런타임 역할을 쓰면 마이그레이션 시
+`CONNECTOR_RUNTIME_DATABASE_URL`에 API의 DB URL을 지정한다. Disco에서는 자동으로 지정한다.
+이전 저장 실패로 갱신 토큰이 이미 소진된 경우 같은 연결에서 다시 로그인한다.
+
 ## 사진을 참고한 대화
 
 `GET /v1/models`의 `connector.responses_images`가 `true`인 ChatGPT OAuth 경로에서

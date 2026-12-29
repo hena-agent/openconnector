@@ -1,5 +1,5 @@
 import pg from "pg";
-import { configureMedia, grantConsoleAuth, issueConsoleRecovery, migrate, provision } from "./bootstrap.js";
+import { configureMedia, grantChatgptRefresh, grantConsoleAuth, issueConsoleRecovery, migrate, provision } from "./bootstrap.js";
 import { createBucketIfMissing, s3FromEnv } from "./media/assets.js";
 import { usdMicros } from "./money.js";
 import { encryptionKey } from "./secrets.js";
@@ -60,6 +60,10 @@ try {
   }
   if (pool && command === "migrate") {
     await migrate(pool);
+    if (process.env.CONNECTOR_RUNTIME_DATABASE_URL) {
+      const runtime = new pg.Pool({ connectionString: required("CONNECTOR_RUNTIME_DATABASE_URL"), connectionTimeoutMillis: 5000 });
+      try { await grantChatgptRefresh(pool, runtime); } finally { await runtime.end(); }
+    }
     if (process.env.ADMIN_AUTH_MODE === "invite") {
       const consolePool = new pg.Pool({ connectionString: required("ADMIN_DATABASE_URL"), connectionTimeoutMillis: 5000 });
       try {

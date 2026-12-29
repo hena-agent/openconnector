@@ -122,6 +122,11 @@ test("ChatGPT OAuth is opt-in, Responses-only, does not switch billing, and seri
   }
   const id = await configure(f.project.projectId);
   await configure(other.projectId);
+  for (const [project, revision] of [[other.projectId, 0], [f.project.projectId, -1]]) {
+    const check = await f.pool.query("SELECT refresh_chatgpt_connection($1,$2,$3,$4) AS saved",
+      [project, id, revision, "must-not-be-written"]);
+    assert.equal(check.rows[0].saved, false);
+  }
   const auth = { workspace_id: f.project.workspaceId, project_id: f.project.projectId, key_id: f.project.keyId };
   const legacy = await findRoute(f.pool, auth, "chat/primary");
   assert.equal((await findRoute(f.pool, auth, native))?.connectionId, legacy?.connectionId);
