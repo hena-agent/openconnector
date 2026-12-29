@@ -140,7 +140,7 @@ test("ChatGPT OAuth is opt-in, Responses-only, does not switch billing, and seri
   const planModel = (await f.endpoint("GET", "/v1/models")).json().data.find((item: { id: string }) => item.id === alias);
   assert.deepEqual(planModel.connector, {
     primary: true, chat_completions: false, streaming: false, responses: true, responses_streaming: true,
-    responses_tools: true, output_limit_managed_by_provider: true, context_limit: null, output_limit: null,
+    responses_tools: true, responses_images: true, output_limit_managed_by_provider: true, context_limit: null, output_limit: null,
   });
   const body = { model: alias, input: "Hello", stream: true };
   const send = (payload: object, key?: string, path = "/v1/responses") => f.endpoint("POST", path, key, payload);
@@ -221,11 +221,20 @@ test("ChatGPT OAuth streams function calls and replays tool output without chang
   const request = { model: `openai/${providerModel}`, stream: true, store: false,
     include: ["reasoning.encrypted_content"],
     tools: [{ type: "function", name: "read_fixture", parameters: { type: "object", properties: { path: { type: "string" } } } }], tool_choice: "auto" };
-  const first = await f.endpoint("POST", "/v1/responses", undefined, { ...request, input: "Read fixture" });
+  const image = { type: "input_image", detail: "auto",
+    image_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV0AAAAASUVORK5CYII=" };
+  const user = { role: "user", content: [{ type: "input_text", text: "Read fixture" }, image] };
+  for (const invalid of [{ ...user, role: "developer" }, { ...user, content: [image, image, image, image] },
+    { ...user, content: [{ ...image, image_url: "https://example.com/image.png" }] },
+    { ...user, content: [{ ...image, image_url: "data:image/png;base64,YWJj" }] }]) {
+    assert.equal((await f.endpoint("POST", "/v1/responses", undefined, { ...request, input: [invalid] })).statusCode, 400);
+  }
+  const first = await f.endpoint("POST", "/v1/responses", undefined, { ...request, input: [user] });
   assert.equal(first.statusCode, 200, first.body);
+  assert.deepEqual(calls[0].input, [user]);
   assert.match(first.body, /response.function_call_arguments.delta/);
   const replay = [
-    { type: "message", role: "user", content: "Read fixture" },
+    user,
     { type: "reasoning", id: "rs_fixture", summary: [], encrypted_content: "encrypted-fixture" },
     { type: "function_call", id: "fc_fixture", call_id: "call_fixture", name: "read_fixture", arguments: "{\"path\":\"fixture.txt\"}" },
     { type: "function_call_output", call_id: "call_fixture", output: "fixture content" },

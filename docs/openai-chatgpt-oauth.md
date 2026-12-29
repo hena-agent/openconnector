@@ -38,6 +38,22 @@ curl --no-buffer --fail-with-body http://127.0.0.1:3000/v1/responses \
   --data '{"model":"openai/gpt-6.2-sol","input":"짧게 인사해 주세요.","stream":true}'
 ```
 
+## 사진을 참고한 대화
+
+`GET /v1/models`의 `connector.responses_images`가 `true`인 ChatGPT OAuth 경로에서
+사용자 메시지에 JPEG 또는 PNG 데이터 URL을 보낼 수 있다. 모델 자체의 이미지 지원은 별도로 확인한다.
+한 요청에 최대 3장, URL당 500,000자, 전체 JSON 2 MiB까지 허용한다. 원격 URL은 받지 않는다.
+후속 도구 호출에도 필요한 이미지를 포함해 대화 이력을 다시 전송한다.
+
+```sh
+jq -n --arg model "$CONNECTOR_MODEL" --rawfile image photo.base64 \
+  '{model:$model,stream:true,store:false,input:[{role:"user",content:[
+    {type:"input_text",text:"사진 속 구조를 설명해 주세요."},
+    {type:"input_image",detail:"auto",image_url:("data:image/jpeg;base64,"+($image|gsub("\\s";"")))}
+  ]}]}' | curl --no-buffer --fail-with-body http://127.0.0.1:3000/v1/responses \
+  -H "Authorization: Bearer $CONNECTOR_API_KEY" -H "Content-Type: application/json" --data-binary @-
+```
+
 ## 이미지 생성 및 편집 (실험 기능)
 
 [Codex Images 클라이언트](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/codex-api/src/endpoint/images.rs)를 기준으로 구현했다. 실제 구독 계정 검증은 아직 하지 않았다. Codex의 내부 경로는 외부 서비스용 공개 계약이 아니다. [원격 호스팅 이용 조건](https://developers.openai.com/siwc/token-sharing-open-source)과 계정 사용 권한을 확인한 범위에서만 활성화한다. [브라우저 OAuth의 이미지 생성 도구](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)는 지원되지 않는다.

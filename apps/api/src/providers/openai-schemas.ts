@@ -89,10 +89,37 @@ export const chatBody = fixed({
 }, ["messages"]);
 
 const inputText = fixed({ type: { const: "input_text" }, text: string }, ["type", "text"]);
+const inputImage = fixed({
+  type: { const: "input_image" },
+  image_url: { type: "string", maxLength: 500000, pattern: "^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$" },
+  detail: { enum: ["auto", "low", "high"] },
+}, ["type", "image_url"]);
+
+export function imageInputError(input: ResponsesRequest["input"], supported: boolean) {
+  let count = 0;
+  if (Array.isArray(input)) for (const message of input) {
+    if (!("role" in message) || message.role !== "user" || !Array.isArray(message.content)) continue;
+    for (const part of message.content) {
+      if (part.type !== "input_image") continue;
+      if (!supported) return "Image input requires a ChatGPT OAuth Responses model.";
+      if (++count > 3) return "At most three images are allowed per request.";
+      const url = part.image_url ?? "";
+      const encoded = url.slice(url.indexOf(",") + 1);
+      const bytes = Buffer.from(encoded, "base64");
+      const signature = url.startsWith("data:image/jpeg;") ? "ffd8ff" : "89504e470d0a1a0a";
+      if (bytes.toString("base64") !== encoded || bytes.subarray(0, signature.length / 2).toString("hex") !== signature)
+        return "Expected an inline JPEG or PNG image.";
+    }
+  }
+}
 const summaryText = fixed({ type: { const: "summary_text" }, text: string }, ["type", "text"]);
 const responseItems = array({ oneOf: [
   fixed({
-    type: { const: "message" }, role: { enum: ["user", "system", "developer"] },
+    type: { const: "message" }, role: { const: "user" },
+    status, content: { anyOf: [string, array({ oneOf: [inputText, inputImage] })] },
+  }, ["role", "content"]),
+  fixed({
+    type: { const: "message" }, role: { enum: ["system", "developer"] },
     status, content: { anyOf: [string, array(inputText)] },
   }, ["role", "content"]),
   fixed({
