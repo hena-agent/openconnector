@@ -120,6 +120,10 @@ export async function createApp(options: AppOptions) {
     if (detail?.statusCode === 413) return failure(reply, 413, "payload_too_large", "Request body is too large.");
     if (detail?.statusCode === 415) return failure(reply, 415, "unsupported_content_type", "Use application/json.");
     if (Array.isArray(detail?.validation)) {
+      const tools = (request.body as { tools?: unknown } | null)?.tools;
+      if (request.routeOptions.url === "/v1/responses" && Array.isArray(tools) && tools.some(tool => tool?.type === "image_generation")) {
+        return failure(reply, 400, "unsupported_feature", "Hosted image generation is unavailable on Responses. Use the Images API.");
+      }
       const unknownField = detail.validation.find((issue) => issue.keyword === "additionalProperties" && issue.instancePath === "");
       const param = unknownField?.params.additionalProperty;
       if (param && /^[a-z_][a-z0-9_]{0,63}$/.test(param)) {
@@ -174,10 +178,12 @@ export async function createApp(options: AppOptions) {
       object: "list",
       data: rows.flatMap((row) => {
         const adapter = providers.get(row.provider);
+        if (row.provider === "openai-chatgpt" && row.capability === "image" &&
+          !adapter?.subscriptionImage?.allowed(auth.project_id)) return [];
         const supported = row.capability === "chat" ? Boolean(
           (adapter?.text?.chat && !adapter.text.chat.projectError?.(auth.project_id)) ||
           (adapter?.text?.responses && !adapter.text.responses.projectError?.(auth.project_id)))
-           : row.capability === "image" ? Boolean(adapter?.image)
+           : row.capability === "image" ? Boolean(adapter?.image || adapter?.subscriptionImage?.allowed(auth.project_id))
            : row.capability === "decision" ? Boolean(adapter?.decision) : row.capability === "speech" && Boolean(adapter?.speech);
         const preferred = row.qualified_alias ?? row.alias;
         const ids = [preferred, row.alias];

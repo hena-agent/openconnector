@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { ConnectionUnavailable } from "./byok.js";
-import { chatgptCodexResource, chatgptResource, refreshChatgpt, revokeChatgpt, savedClientIdPattern, type Registration, type Session } from "./providers/chatgpt-auth.js";
+import { chatgptCodexResource, chatgptResource, deviceClientId, refreshChatgpt, revokeChatgpt, savedClientIdPattern, type Registration, type Session } from "./providers/chatgpt-auth.js";
 import { decryptCredential, encryptCredential } from "./secrets.js";
 import { transaction } from "./store.js";
+
+import { chatgptImageModel } from "./providers/catalog.js";
 
 type Scope = { project: string } | { workspace: string };
 
@@ -32,6 +34,11 @@ async function current(client: Pool | PoolClient, key: Buffer, scope: Scope, id:
   const saved = JSON.parse(decryptCredential(key, id, row.credential)) as Registration | Session;
   if (!savedClientIdPattern.test(saved.clientId) || !saved.subject || !saved.hostId) throw new ConnectionUnavailable();
   return { saved, disabled: row.disabled_at !== null, revision: row.oauth_revision };
+}
+
+export async function requireDeviceConnection(client: PoolClient, key: Buffer, scope: Scope, id: string) {
+  const { saved, disabled } = await current(client, key, scope, id);
+  if (disabled || saved.clientId !== deviceClientId || !("accessToken" in saved)) throw new ConnectionUnavailable();
 }
 
 async function registration(pool: Pool, key: Buffer, scope: Scope, id: string): Promise<Registration & { revision: number }> {
@@ -113,11 +120,18 @@ export async function chatgptWorkspaceInventory(pool: Pool, workspace: string) {
 }
 
 export function chatgptAccess(pool: Pool, key: Buffer, request: typeof fetch = fetch) {
-  return async (project: string, id: string, model: string, signal: AbortSignal) => {
+  return async (project: string, id: string, model: string, signal: AbortSignal, capability: "chat" | "image" = "chat") => {
     try {
       return await transaction(pool, async (client) => {
         const { saved, disabled } = await current(client, key, { project }, id, true);
-        if (disabled || !("accessToken" in saved) || !saved.models.includes(model) || signal.aborted) throw new ConnectionUnavailable();
+        if (disabled || !("accessToken" in saved) || signal.aborted) throw new ConnectionUnavailable();
+        if (capability === "image") {
+          // The Codex image tool has its own model, outside the text catalog.
+          if (saved.clientId !== deviceClientId || model !== chatgptImageModel || !(await client.query(`
+            SELECT 1 FROM effective_project_models WHERE effective_project_id=$1 AND connection_id=$2
+              AND provider='openai-chatgpt' AND capability='image' AND provider_model=$3
+          `, [project, id, model])).rowCount) throw new ConnectionUnavailable();
+        } else if (!saved.models.includes(model)) throw new ConnectionUnavailable();
         const baseUrl = saved.clientId.startsWith("app_") ? chatgptCodexResource : chatgptResource;
         if (saved.expiresAt > Date.now() + 60_000) return { token: saved.accessToken, baseUrl, accountId: saved.accountId };
         const next = await refreshChatgpt(saved, signal, request);
@@ -127,4 +141,14 @@ export function chatgptAccess(pool: Pool, key: Buffer, request: typeof fetch = f
       });
     } catch { throw new ConnectionUnavailable(); }
   };
+}
+
+export function runtimeChatgpt(pool: Pool, key: Buffer, env: NodeJS.ProcessEnv) {
+  const host = env.HOST ?? "127.0.0.1";
+  const local = env.CONNECTOR_PUBLIC_GATEWAY !== "1" && (host === "127.0.0.1" || host === "::1");
+  const enabled = local || env.CONNECTOR_CHATGPT_HOSTED === "1";
+  const projects = chatgptProjects(env.CONNECTOR_CHATGPT_PLAN_PROJECTS);
+  return [enabled ? chatgptAccess(pool, key) : undefined, projects.length ? projects : undefined,
+    undefined, chatgptProjects(env.CONNECTOR_CHATGPT_IMAGE_PROJECTS)] satisfies
+    [ReturnType<typeof chatgptAccess> | undefined, string[] | undefined, undefined, string[]];
 }

@@ -3,7 +3,8 @@ import type { Pool } from "pg";
 import { assetKey } from "./assets.js";
 import type { AssetStore } from "./assets.js";
 import { enqueue, findJob, IdempotencyConflict, MediaInputTooLong, MediaModelNotFound, VoiceNotFound } from "./store.js";
-import type { Job, MediaRequest } from "./store.js";
+import { ImageDisabled, UnsupportedImageOption, type ImageInput, type Job, type MediaRequest } from "./store.js";
+import { referenceImage } from "../providers/chatgpt-images.js";
 import type { ProjectAuth } from "../store.js";
 import type { ProviderRegistry } from "../providers/contracts.js";
 
@@ -13,7 +14,15 @@ const model = { type: "string", minLength: 1, maxLength: 200, description: "Omit
 const prompt = { type: "string", minLength: 1, maxLength: 4000, pattern: "\\S" };
 const speechInput = { type: "string", minLength: 1, maxLength: 5000, pattern: "\\S" };
 const voice = { type: "string", minLength: 1, maxLength: 100, description: "A project voice alias; omit to use the model's configured voice." };
-type ImageBody = { model?: string; prompt: string; response_format?: "b64_json" | "url" };
+type ImageBody = Omit<ImageInput, "capability"> & { model?: string; response_format?: "b64_json" | "url" };
+const imageOptions = {
+  model, prompt, n: { const: 1 },
+  size: { enum: ["auto", "2048x2048", "1024x1024", "1536x1024", "1024x1536"] },
+  quality: { enum: ["auto", "low", "medium", "high"] },
+  output_format: { enum: ["png", "jpeg", "webp"] },
+};
+const references = { type: "array", minItems: 1, maxItems: 5, items: { type: "string", pattern: "^data:image/(png|jpeg|webp);base64," } };
+const editLimit = 12 * 1024 * 1024;
 type SpeechBody = { model?: string; input: string; voice?: string };
 const jobSchema = {
   type: "object", required: ["id", "capability", "status", "created_at", "finished_at", "error", "result"],
@@ -49,6 +58,12 @@ export function registerMediaRoutes(app: FastifyInstance, options: {
 }) {
   const { pool, encryptionKey, assets, getAuth, failure, errorSchema } = options;
   const security = [{ projectKey: [] }];
+  const authenticated = new WeakMap<FastifyRequest, ProjectAuth>();
+  async function authorizeUpload(request: FastifyRequest, reply: FastifyReply) {
+    const auth = await getAuth(request, reply);
+    if (!auth) return reply;
+    authenticated.set(request, auth);
+  }
   const errors = { 400: errorSchema, 401: errorSchema, 404: errorSchema, 500: errorSchema, 503: errorSchema };
 
   async function present(job: Job) {
@@ -64,9 +79,16 @@ export function registerMediaRoutes(app: FastifyInstance, options: {
   }
 
   async function submit(request: FastifyRequest, reply: FastifyReply, input: MediaRequest, result?: "b64_json" | "url" | "mp3") {
-    const auth = await getAuth(request, reply);
+    const auth = authenticated.get(request) ?? await getAuth(request, reply);
     if (!auth) return reply;
     if (!assets) return failure(reply, 503, "media_not_configured", "Media storage is not configured.");
+    if (input.capability === "image" && input.images && !request.headers["content-type"]?.startsWith("multipart/form-data")) {
+      try {
+        input.images = await Promise.all(input.images.map(referenceImage));
+      } catch {
+        return failure(reply, 400, "invalid_image", "Expected a static PNG, JPEG or WebP reference image.");
+      }
+    }
     try {
       const key = (request.headers[idempotencyHeader] as string | undefined) ?? randomUUID();
       if (result) reply.header("x-should-retry", "false");
@@ -77,6 +99,8 @@ export function registerMediaRoutes(app: FastifyInstance, options: {
       }
       return reply.code(202).header("location", `/v1/jobs/${job.id}`).header("cache-control", "no-store").send(await present(job));
     } catch (error) {
+      if (error instanceof ImageDisabled) return failure(reply, 403, "chatgpt_images_disabled", "ChatGPT images are disabled for this project.");
+      if (error instanceof UnsupportedImageOption) return failure(reply, 400, "unsupported_feature", "This image model does not support the requested options.");
       if (error instanceof IdempotencyConflict) return failure(reply, 409, "idempotency_conflict", "This key was used for a different request.");
       if (error instanceof MediaModelNotFound) return failure(reply, 404, "model_not_found", "No matching model is enabled for this project.");
       if (error instanceof VoiceNotFound) return failure(reply, 404, "voice_not_found", "This voice alias is not enabled for the model.");
@@ -102,7 +126,8 @@ export function registerMediaRoutes(app: FastifyInstance, options: {
       }
       if (job.status === "failed") {
         const code = job.error_code ?? "generation_failed";
-        const status = code === "provider_rejected_input" ? 400 : code === "provider_rate_limit" ? 429
+        const status = code === "provider_rejected_input" ? 400 : code === "provider_rate_limit" || code === "chatgpt_usage_limit_reached" ? 429
+          : code === "chatgpt_reauth_required" ? 503 : code === "image_generation_unavailable" ? 403
           : code === "queue_expired" || code === "provider_timeout" ? 504 : 502;
         return failure(reply, status, code, "The generation could not be completed.");
       }
@@ -139,21 +164,28 @@ export function registerMediaRoutes(app: FastifyInstance, options: {
       },
     },
   };
-  const submitErrors = { ...errors, 402: errorSchema, 409: errorSchema, 413: errorSchema, 415: errorSchema, 429: errorSchema };
+  const submitErrors = { ...errors, 402: errorSchema, 403: errorSchema, 409: errorSchema, 413: errorSchema, 415: errorSchema, 429: errorSchema };
   const submission = {
     security,
     headers: { ...idempotencyHeaders, required: [idempotencyHeader] },
     response: { ...submitErrors, 202: jobSchema },
   };
+  function imageRequest(body: ImageBody): MediaRequest {
+    // Stable ordering and unchanged fingerprints for existing prompt-only jobs.
+    return { capability: "image", model: body.model, prompt: body.prompt, size: body.size === "auto" ? undefined : body.size,
+      quality: body.quality, output_format: body.output_format, images: body.images };
+  }
   app.post<{ Body: ImageBody }>("/v1/jobs/images", {
+    onRequest: authorizeUpload,
+    bodyLimit: editLimit,
     schema: {
-      ...submission, description: "Queue one Seedream image from a text prompt at 2048×2048. Returns a job, not an OpenAI-format result.",
+      ...submission, description: "Queue one image. Seedream: auto or 2048x2048. Experimental ChatGPT Device OAuth: quality, size, output_format and optional images (1–5 inline data URLs for editing). 12 MiB total body limit.",
       body: {
         type: "object", additionalProperties: false, required: ["prompt"],
-        properties: { model, prompt },
+        properties: { ...imageOptions, images: references },
       },
     },
-  }, async (request, reply) => submit(request, reply, { capability: "image", model: request.body.model, prompt: request.body.prompt }));
+  }, async (request, reply) => submit(request, reply, imageRequest(request.body)));
 
   app.post<{ Body: SpeechBody }>("/v1/jobs/speech", {
     schema: {
@@ -169,25 +201,64 @@ export function registerMediaRoutes(app: FastifyInstance, options: {
 
   const compatibility = { security, headers: idempotencyHeaders };
   const compatibleErrors = { ...submitErrors, 502: errorSchema, 504: errorSchema };
+  const imageResponse = {
+    ...compatibleErrors,
+    200: { type: "object", required: ["created", "data"], properties: {
+      created: { type: "integer" },
+      data: { type: "array", items: { type: "object", properties: { url: { type: "string" }, b64_json: { type: "string" } } } },
+    } },
+  };
+  const syncOptions = { ...imageOptions, response_format: { enum: ["b64_json", "url"] }, stream: { const: false } };
+  const syncImage = (request: FastifyRequest<{ Body: ImageBody }>, reply: FastifyReply) =>
+    submit(request, reply, imageRequest(request.body), request.body.response_format ?? "b64_json");
   app.post<{ Body: ImageBody }>("/v1/images/generations", {
     schema: {
       ...compatibility,
-      description: "OpenAI-style image generation: one Seedream 2048×2048 image. Returns b64_json or a short-lived URL.",
+      description: "One image as b64_json or a short-lived URL. Seedream: auto or 2048x2048 only. Experimental Device OAuth: explicit image alias, size, quality, local output_format conversion. 403 disabled, 429 subscription limit, 503 reauthentication required.",
       body: {
         type: "object", additionalProperties: false, required: ["prompt"],
-        properties: { model, prompt, n: { const: 1 }, size: { enum: ["auto", "2048x2048"] },
-          response_format: { enum: ["b64_json", "url"] }, stream: { const: false } },
+        properties: syncOptions,
       },
-      response: {
-        ...compatibleErrors,
-        200: { type: "object", required: ["created", "data"], properties: {
-          created: { type: "integer" },
-          data: { type: "array", items: { type: "object", properties: { url: { type: "string" }, b64_json: { type: "string" } } } },
-        } },
-      },
+      response: imageResponse,
     },
-  }, async (request, reply) => submit(request, reply,
-    { capability: "image", model: request.body.model, prompt: request.body.prompt }, request.body.response_format ?? "b64_json"));
+  }, syncImage);
+
+  app.register(async edits => {
+    edits.addContentTypeParser("multipart/form-data", { parseAs: "buffer", bodyLimit: editLimit }, async (req: FastifyRequest, bytes: Buffer) => {
+      try {
+        const form = await new Response(new Uint8Array(bytes), { headers: { "content-type": req.headers["content-type"]! } }).formData();
+        const fields: Record<string, unknown> = Object.create(null);
+        const images: string[] = [];
+        for (const [key, value] of form) {
+          if (key === "image" || key === "image[]") {
+            if (typeof value === "string" || images.length >= 5) throw new Error();
+            images.push(await referenceImage(value));
+          } else {
+            if (typeof value !== "string" || !Object.hasOwn(syncOptions, key) || Object.hasOwn(fields, key)) throw new Error();
+            fields[key] = key === "n" && value === "1" ? 1 : key === "stream" && value === "false" ? false : value;
+          }
+        }
+        return { ...fields, images };
+      } catch {
+        return {}; // Reject malformed multipart through the same required-field schema.
+      }
+    });
+    const editSchema = { type: "object", required: ["model", "prompt", "images"], additionalProperties: false,
+      properties: { ...syncOptions, images: references } };
+    edits.post<{ Body: ImageBody }>("/v1/images/edits", {
+      onRequest: authorizeUpload,
+      bodyLimit: editLimit,
+      config: { swaggerTransform: ({ schema, url }) => ({
+        url, schema: { ...schema, body: { content: {
+          "application/json": { schema: editSchema },
+          "multipart/form-data": { schema: { type: "object", additionalProperties: false,
+            required: ["model", "prompt", "image"], properties: { ...syncOptions, image: { type: "string", format: "binary" } } } },
+        } } },
+      }) },
+      schema: { ...compatibility, description: "Experimental ChatGPT image edit. Send multipart image or image[] files (OpenAI SDK), or JSON images with inline data URLs. 1–5 static PNG/JPEG/WebP images, 12 MiB total.",
+        body: editSchema, response: imageResponse },
+    }, syncImage);
+  });
 
   app.post<{ Body: SpeechBody }>("/v1/audio/speech", {
     schema: {

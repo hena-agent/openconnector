@@ -69,7 +69,8 @@
     "google-auth-library": "^11.3.4",
     "jose": "^6.2.18",
     "openai": "^6.9.1",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "sharp": "0.35.5"
   },
   "devDependencies": {
     "@ai-sdk/openai": "4.0.113",

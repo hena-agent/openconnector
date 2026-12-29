@@ -32,8 +32,11 @@ export function isDecisionProvider(provider: ProviderId): provider is DecisionPr
 }
 
 export function supportsCapability(provider: ProviderId, capability: Capability) {
+  if (provider === "openai-chatgpt" && capability === "image") return true;
   return capability === "decision" ? isDecisionProvider(provider) : providerCatalog[provider].capability === capability;
 }
+
+export const chatgptImageModel = "gpt-image-2";
 
 export function qualifiedTextModelId(provider: ProviderId, model: string) {
   const publicId = provider === "openai-chatgpt" ? "openai" : provider === "gemini" ? "google" : provider;

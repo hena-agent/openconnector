@@ -6,6 +6,8 @@ import { s3FromEnv } from "./media/assets.js";
 import { expireJobs } from "./media/store.js";
 import { processNextJob } from "./media/worker.js";
 import { encryptionKey } from "./secrets.js";
+import { runtimeChatgpt } from "./chatgpt-connections.js";
+import { builtinProviders } from "./providers/registry.js";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL is required");
@@ -14,6 +16,7 @@ const s3 = s3FromEnv(process.env);
 if (!s3) throw new Error("S3_BUCKET is required for the worker");
 const byokReader = workerVaultReader(process.env);
 const pool = new pg.Pool({ connectionString });
+const providers = builtinProviders(undefined, undefined, undefined, runtimeChatgpt(pool, key, process.env));
 const shutdown = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => shutdown.abort());
 pool.on("error", () => console.error("Unexpected idle worker database connection error"));
@@ -41,7 +44,7 @@ try {
         await expireJobs(pool);
         nextSweep = Date.now() + 10_000;
       }
-      if (await processNextJob({ pool, key, assets: s3.store, byokReader })) continue;
+      if (await processNextJob({ pool, key, assets: s3.store, byokReader, providers })) continue;
     } catch {
       console.error("Media worker iteration failed.");
     }

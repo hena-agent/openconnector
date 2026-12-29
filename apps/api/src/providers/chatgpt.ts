@@ -3,6 +3,7 @@ import type { chatgptAccess } from "../chatgpt-connections.js";
 import type { ProviderAdapter } from "./contracts.js";
 import type { ResponsesParameters } from "./openai-schemas.js";
 import { compatibleClient, readResponseUsage, upstreamFailure } from "./openai.js";
+import { generateChatgptImage } from "./chatgpt-images.js";
 
 const supported = new Set(["model", "input", "instructions", "stream", "store", "tools", "tool_choice", "parallel_tool_calls", "include"]);
 function input(body: ResponsesParameters) {
@@ -25,9 +26,18 @@ function input(body: ResponsesParameters) {
   };
 }
 
-export function chatgptProvider(access?: ReturnType<typeof chatgptAccess>, projects?: readonly string[], request?: typeof fetch): ProviderAdapter {
+export function chatgptProvider(access?: ReturnType<typeof chatgptAccess>, projects?: readonly string[], request?: typeof fetch,
+  imageProjects: readonly string[] = []): ProviderAdapter {
   const allowed = (project: string) => projects === undefined || projects.includes(project);
-  return { text: {
+  const imageAllowed = (project: string) => !!access && allowed(project) && imageProjects.includes(project);
+  return { subscriptionImage: {
+    allowed: imageAllowed,
+    async connect(project, connection, model, signal) {
+      if (!access || !imageAllowed(project)) throw new ConnectionUnavailable();
+      const grant = await access(project, connection, model, signal, "image");
+      return (input, fetcher, deadline) => generateChatgptImage(input, grant, request ?? fetcher, deadline);
+    },
+  }, text: {
     failure: upstreamFailure,
     responses: {
       streaming: true, tools: true, outputLimit: "provider-managed",

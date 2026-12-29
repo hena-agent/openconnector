@@ -76,6 +76,11 @@ export interface ProviderAdapter {
     failure: TextFailureMapper;
   };
   image?: MediaGenerator<"image">;
+  subscriptionImage?: {
+    allowed(project: string): boolean;
+    connect(project: string, connection: string, model: string, signal: AbortSignal): Promise<
+      (input: Extract<MediaInput, { capability: "image" }>, request: typeof fetch, signal: AbortSignal) => Promise<GeneratedMedia>>;
+  };
   speech?: MediaGenerator<"speech">;
   decision?: DecisionBinding;
 }
