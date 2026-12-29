@@ -86,13 +86,16 @@ const server = createServer(async (req, res) => {
   req.pipe(upstream);
 });
 
+const mediaEnabled = process.env.CONNECTOR_LLM_ONLY === "0";
+if (mediaEnabled && !process.env.S3_BUCKET?.trim()) throw new Error("Disco media requires S3_BUCKET");
 const apiEnv = { ...process.env, HOST: "127.0.0.1", PORT: String(apiPort),
-  CONNECTOR_LLM_ONLY: "1", CONNECTOR_PUBLIC_GATEWAY: "1" };
+  CONNECTOR_LLM_ONLY: mediaEnabled ? "0" : "1", CONNECTOR_PUBLIC_GATEWAY: "1" };
 for (const name of Object.keys(apiEnv)) {
   if (name.startsWith("ADMIN_") || name.startsWith("CONNECTOR_ADMIN_") ||
       name === "MIGRATION_DATABASE_URL" || name === "BYOK_VAULT_WRAP_TOKEN") delete apiEnv[name];
 }
 const children = [spawn(process.execPath, ["apps/api/dist/src/server.js"], { env: apiEnv, stdio: "inherit" })];
+if (mediaEnabled) children.push(spawn(process.execPath, ["apps/api/dist/src/worker.js"], { env: apiEnv, stdio: "inherit" }));
 if (adminEnabled) {
   const adminEnv = {
     PATH: process.env.PATH, NODE_ENV: "production",

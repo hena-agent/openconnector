@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ConsoleRoute } from "@connector/api/console-store";
 import { url, words, type Locale } from "../lib/locale";
 import { CopyExample } from "./copy-example";
+import { ImageTest } from "./image-test";
 
 const examples = [
   { capability: "chat", ko: "텍스트 스트리밍", en: "Text streaming", path: "/chat/completions" },
@@ -15,7 +16,7 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 function command(base: string, path: string, route: ConsoleRoute, locale: Locale) {
   const model = route.alias;
   const t = words(locale);
-  const responses = route.provider === "openai-chatgpt";
+  const responses = route.provider === "openai-chatgpt" && route.capability === "chat";
   const body = responses
     ? { model, input: t("짧게 인사해 주세요.", "Say hello briefly."), stream: true }
     : route.capability === "chat"
@@ -59,7 +60,7 @@ export function QuickStart({ locale, project, routes, apiBase, byok, canManagePr
       {examples.map(({ capability, ko, en, path }) => {
         const label = t(ko, en);
         const route = routes.find((model) => model.capability === capability && model.is_default) ??
-          (capability === "chat" ? routes.find((model) => model.provider === "openai-chatgpt" && !model.disabled_at) : undefined);
+          routes.find((model) => model.capability === capability && model.provider === "openai-chatgpt" && !model.disabled_at);
         if (!route || route.disabled_at || (route.byok_connection_id && !byok) || (capability === "speech" && !route.voice_alias)) {
           return <div className="example-unavailable" key={capability}><strong>{label}</strong>
              {!canManageProviders ? <span>{t("워크스페이스 소유자에게 기본 모델 설정을 요청하세요.", "Ask the workspace owner to configure the default model.")}</span>
@@ -79,6 +80,8 @@ export function QuickStart({ locale, project, routes, apiBase, byok, canManagePr
           <pre className="example-command"><code>{snippet}</code></pre>
         </details>;
       })}
+      {routes.filter(route => route.capability === "image" && route.provider === "openai-chatgpt" && !route.disabled_at).map(route =>
+        <ImageTest key={route.id} locale={locale} apiBase={apiBase} model={route.alias} />)}
      </> : <p className="help">{!showEnvironment ? t("운영자에게 게이트웨이 주소를 문의하세요.", "Ask the operator for the gateway address.")
        : <Link href={url(locale, "settings", project)}>
        {t("환경 설정에서 게이트웨이 주소를 확인하세요.", "Check the gateway address in Environment.")}

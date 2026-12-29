@@ -16,6 +16,7 @@ import { QuickStart } from "./quick-start";
 import { CopyExample } from "./copy-example";
 import { DeleteModel } from "./delete-model";
 import { ChatGPTDeviceLogin } from "./chatgpt-device";
+import { chatgptImageModel } from "@connector/api/provider-catalog";
 import { requestStates } from "../lib/usage";
 import { accessOnly, inviteMode, localMode, type WorkspaceRole } from "../lib/server";
 
@@ -365,7 +366,8 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
   const defaultRoute = configured.find((route) => route.is_default);
   const allowed = Object.values(providers).filter((provider) => supportsCapability(provider.id, capability));
   const selectedId = selectedProvider && supportsCapability(selectedProvider.id, capability) ? selectedProvider.id : undefined;
-  const chosen = allowed.find((provider) => provider.id === (edit?.provider ?? selectedId ?? defaultRoute?.provider)) ?? allowed[0];
+  const chosen = allowed.find((provider) => provider.id === (edit?.provider ?? selectedId ?? defaultRoute?.provider)) ??
+    allowed.find(provider => provider.id !== "openai-chatgpt") ?? allowed[0];
   const title = <Title title={labels(locale).providers} tag={!pid ? `${t("워크스페이스", "WORKSPACE")} · ${short(workspace)}` : undefined}
     desc={pid ? t("이 프로젝트에서 사용하는 모델과 기존 프로젝트 전용 설정입니다.",
       "View models used by this project and manage its existing project-specific settings.")
@@ -375,7 +377,8 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
   if (!chosen) return <>{title}{tabs}<p className="panel">{t("이 기능을 지원하는 공급자가 아직 없습니다.", "No provider supports this capability yet.")}</p></>;
   const { id: kind, prefix, pricing } = chosen;
   const decision = capability === "decision" && isDecisionProvider(kind) ? decisionModels[kind] : undefined;
-  const plan = capability === "chat" && chatgpt;
+  const planImage = capability === "image" && (chatgpt || kind === "openai-chatgpt");
+  const plan = (capability === "chat" && chatgpt) || planImage;
   const kindId = plan ? "openai-chatgpt" : kind;
   const typePath = `${path}?type=${capability}`;
   const planPath = `${typePath}&provider=openai&auth=chatgpt`;
@@ -385,7 +388,7 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
   const selectedConnection = requestedConnection ?? (edit
     ? available.find((connection) => connection.id === edit.connection_id)?.id
     : plan ? available[0]?.id : available.length === 1 ? available[0].id : undefined);
-  const models = planModels.find((entry) => entry.id === selectedConnection)?.models ?? [];
+  const models = planImage ? [chatgptImageModel] : planModels.find((entry) => entry.id === selectedConnection)?.models ?? [];
   const projectOnlyProvider = !pid && kind === "google-vertex";
   const defaultAction = pid ? update.bind(null, locale, pid, "default-model")
     : changeWorkspaceModel.bind(null, locale, workspace, "default");
@@ -398,10 +401,10 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
   const editing = model === "new" || !!edit;
   const pickerPath = editing ? `${typePath}&model=new` : typePath;
   const providerControls = <div className="provider-controls">
-    <ProviderPicker locale={locale} current={plan ? "openai" : kind} options={allowed.filter((provider) => provider.id !== "openai-chatgpt").map((provider) => ({
+    <ProviderPicker locale={locale} current={planImage ? kindId : plan ? "openai" : kind} options={allowed.filter((provider) => capability === "image" || provider.id !== "openai-chatgpt").map((provider) => ({
       id: provider.id, label: provider.name, href: `${pickerPath}&provider=${provider.id}`,
     }))} />
-    {(kind === "openai" || plan) && <OpenAIAuthTabs locale={locale} typePath={pickerPath} plan={plan} />}
+    {capability === "chat" && (kind === "openai" || plan) && <OpenAIAuthTabs locale={locale} typePath={pickerPath} plan={plan} />}
   </div>;
   return <>{title}{tabs}
       <section className="panel registry" aria-labelledby="configured-models-title">
@@ -454,7 +457,7 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
        <form className="form" key={`${capability}:${kindId}:${edit?.id ?? ""}:${selectedConnection ?? ""}`} action={saveAction}>
         <input type="hidden" name="capability" value={capability} />
         <input type="hidden" name="provider" value={kindId} /><input type="hidden" name="model_id" value={edit?.id ?? ""} />
-        {plan ? <input type="hidden" name="connection_id" value={selectedConnection} /> :
+        {plan && !planImage ? <input type="hidden" name="connection_id" value={selectedConnection} /> :
         <FilterPicker label={t("공급자 연결", "Provider connection")} name="connection_id" value={selectedConnection}
           placeholder={t("연결 선택", "Choose a connection")}
           options={available.map((connection) => ({ value: connection.id, label: `${connection.name} · ${short(connection.id)}` }))} />}
@@ -465,7 +468,7 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
            : decision ? <label>{t("공급자 모델 ID", "Provider model ID")}<input name="model" value={decision.model} readOnly /></label>
            : <Input label={t("공급자 모델 ID", "Provider model ID")} name="model" value={edit?.provider_model} />}
            {capability !== "chat" && <Input label={t("API 별칭", "API alias")} name="alias"
-             value={edit?.alias ?? `${decision ? "decision" : prefix}/${configured.length === 0 ? "primary" : ""}`} />}
+             value={edit?.alias ?? (planImage ? "image/chatgpt" : `${decision ? "decision" : prefix}/${configured.length === 0 ? "primary" : ""}`)} />}
            {!pid && capability === "chat" && !plan && <Input label={t("API 별칭 (선택)", "API alias (optional)")} name="alias" value={edit?.alias} optional />}
         </div>
         {capability === "chat" && <p className="help">{edit
@@ -473,7 +476,8 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
           : t("저장하면 공급자/모델 형식의 호출 ID가 자동으로 생성됩니다.", "Saving creates a provider/model ID for API calls.")}</p>}
         {plan ? <>
           <input name="price_version" type="hidden" value="chatgpt-plan" />
-          <p className="help">{t("호출할 때 모델 ID를 명시하고 Responses 스트리밍을 사용하세요.",
+          <p className="help">{planImage ? t("실험 기능입니다. 기기 코드 연결을 선택하고 API와 워커에서 프로젝트를 허용하세요. 생성 시 구독 한도 또는 추가 크레딧을 사용합니다.",
+            "Experimental. Select a device-code connection and enable the project on the API and worker. Generation consumes plan usage or extra credits.") : t("호출할 때 모델 ID를 명시하고 Responses 스트리밍을 사용하세요.",
             "Send the model ID explicitly and use streaming Responses.")}</p>
         </> : <div className="fields"><Input label={t("단가 기준일 또는 버전", "Pricing date or version")} name="price_version" value={edit?.price_version} />
            <a className="pricing" href={decision?.pricing ?? pricing} target="_blank" rel="noreferrer">{t("공식 단가 확인 ↗", "Check official pricing ↗")}</a></div>}
@@ -508,7 +512,7 @@ export function Routing({ locale, routes, workspace, project: pid, projects, con
       </form>}</section>}
        <CompanyConnections locale={locale} project={pid} workspace={workspace} provider={kindId} capability={capability} company={company}
         controls={!editing && providerControls}
-        connections={providerConnections} workspaceConnections={workspaceConnections} allowChatgpt={allowChatgpt} localChatgpt={localChatgpt}
+        connections={providerConnections} workspaceConnections={workspaceConnections} allowChatgpt={allowChatgpt} localChatgpt={localChatgpt && !planImage}
         planPath={`${planPath}&model=${edit?.id ?? "new"}`} selectedConnection={selectedConnection} />
       {!pid && <section className="panel"><div className="section-heading"><h2>{t("프로젝트", "Projects")}</h2>
         <Link className="button-link" href={`${url(locale, "projects")}?workspace=${workspace}&create=1#new-project`}><Plus size={16} />{t("프로젝트 추가", "Add a project")}</Link></div>

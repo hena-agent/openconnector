@@ -38,6 +38,43 @@ curl --no-buffer --fail-with-body http://127.0.0.1:3000/v1/responses \
   --data '{"model":"openai/gpt-6.2-sol","input":"짧게 인사해 주세요.","stream":true}'
 ```
 
+## 이미지 생성 및 편집 (실험 기능)
+
+[Codex Images 클라이언트](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/codex-api/src/endpoint/images.rs)를 기준으로 구현했다. 실제 구독 계정 검증은 아직 하지 않았다. Codex의 내부 경로는 외부 서비스용 공개 계약이 아니다. [원격 호스팅 이용 조건](https://developers.openai.com/siwc/token-sharing-open-source)과 계정 사용 권한을 확인한 범위에서만 활성화한다. [브라우저 OAuth의 이미지 생성 도구](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)는 지원되지 않는다.
+
+1. 마이그레이션 `035_chatgpt_images.sql`을 적용하고 API와 미디어 워커를 같은 버전으로 배포한다. 두 프로세스는 같은 S3 설정과 암호화 키를 사용한다. Disco에서는 `CONNECTOR_LLM_ONLY=0`으로 미디어 경로와 워커를 켠다.
+2. 콘솔 **공급자 및 모델 → 이미지 → OpenAI · ChatGPT OAuth**에서 기존 기기 코드 연결을 고르고 `gpt-image-2`를 `image/chatgpt`로 등록한다. 텍스트 모델 목록에 이미지 모델이 없어도 된다. 등록은 이미지 생성 권한을 보장하지 않는다.
+3. API와 워커 양쪽에서 `CONNECTOR_CHATGPT_IMAGE_PROJECTS`에 허용할 프로젝트 UUID를 쉼표로 구분해 지정한다. 비워 두면 모든 프로젝트에서 차단한다. 기존 `CONNECTOR_CHATGPT_PLAN_PROJECTS`와 호스팅 제한도 함께 적용된다. 원격 환경은 두 프로세스 모두 `CONNECTOR_CHATGPT_HOSTED=1`을 명시한다.
+4. 실제 테스트는 구독 한도 또는 추가 크레딧을 사용한다. [사용량 설정](https://chatgpt.com/settings/usage)에서 초과 크레딧 설정을 확인한다. 같은 출처의 콘솔에서는 **API 키 → 빠른 시작**에서 프로젝트 키와 프롬프트를 입력해 한 장을 요청할 수 있다.
+
+```ts
+import OpenAI from "openai";
+import { createReadStream } from "node:fs";
+
+const client = new OpenAI({
+  baseURL: "https://connector.bvlt.run/api/v1",
+  apiKey: process.env.CONNECTOR_API_KEY,
+  maxRetries: 0,
+});
+const model = "image/chatgpt";
+const result = await client.images.generate({
+  model, prompt: "A Vietnamese street market", size: "1024x1024",
+}, { headers: { "Idempotency-Key": "scene-001" } });
+console.log(result.data?.[0]?.b64_json?.length);
+
+// 별도 편집 요청 (구독 사용량 추가 차감)
+const edited = await client.images.edit({
+  model, image: createReadStream("reference.png"), prompt: "Change the sky to sunset",
+  output_format: "webp",
+}, { headers: { "Idempotency-Key": "scene-001-edit" } });
+```
+
+- `POST /v1/images/generations`와 `POST /v1/images/edits`는 한 장의 `b64_json` 또는 `response_format: "url"`로 만료 링크를 반환한다. 편집은 SDK multipart `image`/`image[]` 또는 JSON `images` 배열을 받는다.
+- `POST /v1/jobs/images`는 `Idempotency-Key` 필수다. 예: `{"model":"image/chatgpt","prompt":"A Vietnamese street market","size":"1024x1024"}`. 편집은 `images: ["data:image/png;base64,..."]`를 추가한다. 정적 PNG/JPEG/WebP 1~5개, 각 16,777,216픽셀 이하, 전체 요청 12 MiB 이하로 제한하며 외부 URL은 받지 않는다. 결과는 `GET /v1/jobs/{id}`로 조회한다.
+- `size`는 `auto`(기본), `1024x1024`, `1536x1024`, `1024x1536`, `2048x2048`, `quality`는 `auto`(기본), `low`, `medium`, `high`를 전달한다. 실제 허용 여부는 공급자에 따라 달라진다. 지정 크기와 결과가 다르면 실패한다. `output_format`은 Connector에서 `png`(기본), `jpeg`, `webp`로 변환한다.
+- API 키 결제나 다른 모델로 전환하지 않는다. `403 chatgpt_images_disabled`는 프로젝트 설정, `403 image_generation_unavailable`은 계정 권한, `503 chatgpt_reauth_required`는 재로그인, `429 chatgpt_usage_limit_reached`는 구독 한도를 확인한다. `504 job_wait_timeout`은 `x-connector-job-id`로 기존 작업을 조회한다. 접수 여부가 불명확해도 자동 재생성하지 않는다. 재조회에는 같은 프로젝트 키·멱등 키·본문을 사용한다.
+- 구독 이미지도 양쪽 월 예산 잔액이 있어야 한다. 생성 장수, 참조 장수, 실제 크기와 보고된 출력 토큰을 기록하고 달러 금액은 `null`로 유지한다. Responses `image_generation`은 `400 unsupported_feature`로 거절한다.
+
 ## 범위와 결제
 
 - 프리뷰는 **Responses 스트리밍, 함수 도구 호출·결과, 암호화된 reasoning 아이템 재전송**을 지원한다. Chat Completions, JSON 비스트리밍, 호스팅 도구, `max_output_tokens`, 구조화 출력 등은 거절한다. 기존 **OpenAI API 키** 연결의 기능은 그대로다.
