@@ -18,29 +18,36 @@ export async function processNextJob(options: {
   if (!job) return false;
 
   let generate: BoundGenerator;
-  let credential: string;
+  let credential = "";
   try {
     const input: MediaInput = JSON.parse(decryptCredential(key, `media-job:${job.id}`, job.encrypted_input));
     if (input.capability !== job.capability) throw new Error();
-    generate = bindGenerator(providers.get(job.provider), input, job.provider_model, request);
-    const scope = { workspaceId: job.workspace_id, projectId: job.project_id, connectionId: job.connection_id, provider: job.provider };
-    credential = await resolveCredential(options.byokReader, scope, job.payer, job.credential,
-      (ciphertext) => decryptCredential(key, job.connection_id, ciphertext));
-    if (job.payer === "byok") await requireActiveByok(pool, job.project_id, job.connection_id);
+    const adapter = providers.get(job.provider);
+    if (job.provider === "openai-chatgpt") {
+      if (!job.key_active || !adapter?.subscriptionImage || input.capability !== "image" || job.payer !== "company") throw new Error();
+      const run = await adapter.subscriptionImage.connect(job.project_id, job.connection_id, job.provider_model, AbortSignal.timeout(15_000));
+      generate = (_, signal) => run(input, request, signal);
+    } else {
+      generate = bindGenerator(adapter, input, job.provider_model, request);
+      const scope = { workspaceId: job.workspace_id, projectId: job.project_id, connectionId: job.connection_id, provider: job.provider };
+      credential = await resolveCredential(options.byokReader, scope, job.payer, job.credential,
+        (ciphertext) => decryptCredential(key, job.connection_id, ciphertext));
+      if (job.payer === "byok") await requireActiveByok(pool, job.project_id, job.connection_id);
+    }
   } catch {
     await finishJob(pool, job.id, { error: "invalid_connection", notSent: true });
     return true;
   }
 
   let generated: GeneratedMedia;
-  const signal = AbortSignal.timeout(120_000);
+  const signal = AbortSignal.timeout(job.provider === "openai-chatgpt" ? 220_000 : 120_000);
   try {
     generated = await generate(credential, signal);
   } catch {
     generated = { error: signal.aborted ? "provider_timeout" : "provider_unavailable" };
   }
   const billing = {
-    usage: generated.usage, calculated: generated.units === undefined ? null : BigInt(generated.units) * BigInt(job.unit_rate),
+    usage: generated.usage, calculated: generated.units === undefined || job.unit_rate === null ? null : BigInt(generated.units) * BigInt(job.unit_rate),
     upstreamId: generated.upstreamId, reportedModel: generated.reportedModel,
   };
   if (!generated.asset) {

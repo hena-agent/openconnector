@@ -4,6 +4,8 @@ import { isWorkerCiphertext } from "../byok.js";
 import type { ByokWriter, ProviderId } from "../byok.js";
 import { hashProjectKey, newProjectKey } from "../secrets.js";
 import { insertCompanyConnection } from "../company-connections.js";
+import { requireDeviceConnection } from "../chatgpt-connections.js";
+import { chatgptImageModel } from "../providers/catalog.js";
 import { decisionModels, jevInputRate, providerCatalog, qualifiedTextModelId, supportsWorkloadIdentity, validModelRouting, validProviderApiKey, workloadProfileName, type AuthMode, type Capability, type ChatProviderId, type DecisionProviderId } from "../providers/catalog.js";
 import { budgetChargeSql, lockWorkspace, recentUsage, transaction } from "../store.js";
 import type { UsageFilter } from "../store.js";
@@ -392,6 +394,7 @@ export type CompanyModelForm = {
   | ({ provider: ChatProviderId; alias?: string; contextLimit: number; outputLimit: number; routingTarget?: string } & Pricing)
   | { provider: DecisionProviderId; capability: "decision"; alias: string; inputRate: bigint }
   | { provider: "seedream"; alias: string; unitRate: bigint }
+  | { provider: "openai-chatgpt"; capability: "image"; alias: string }
   | { provider: "elevenlabs"; alias: string; unitRate: bigint; voiceId: string; voiceAlias: string; maxTextLength: number; maxUnitsPerByte: number }
 );
 
@@ -399,15 +402,19 @@ export async function saveCompanyModel(pool: Pool, projectId: string, key: Buffe
   return saveModel(pool, { project: projectId }, key, form);
 }
 
-export async function saveWorkspaceModel(pool: Pool, workspace: string, form: CompanyModelForm) {
-  return saveModel(pool, { workspace }, undefined, form);
+export async function saveWorkspaceModel(pool: Pool, workspace: string, form: CompanyModelForm, key?: Buffer) {
+  return saveModel(pool, { workspace }, key, form);
 }
 
 async function saveModel(pool: Pool, scope: { project: string } | { workspace: string }, key: Buffer | undefined, form: CompanyModelForm) {
   if (form.providerKey && !key) throw new CompanyKeyUnavailable();
   const { provider, modelId, model } = form;
-  const decision = "capability" in form ? form : null;
-  const capability = decision?.capability ?? providerCatalog[provider].capability;
+  const decision = "capability" in form && form.capability === "decision" ? form : null;
+  const capability = "capability" in form ? form.capability : providerCatalog[provider].capability;
+  const planImage = provider === "openai-chatgpt" && capability === "image";
+  if (planImage && (model !== chatgptImageModel || !/^image\/[a-z0-9][a-z0-9._-]{0,90}$/.test(form.alias ?? "") || form.providerKey)) {
+    throw new RangeError("Invalid ChatGPT image model");
+  }
   const chat = "contextLimit" in form ? form : null;
   const billing = decision ? {
     inputRate: decision.inputRate, outputRate: 0n, cachedInputRate: null,
@@ -443,7 +450,10 @@ async function saveModel(pool: Pool, scope: { project: string } | { workspace: s
     if (duplicate.rowCount) throw new ModelConflict();
 
     let connection = form.connectionId ?? existing?.connection_id ?? models[0]?.connection_id;
-    if (!project) {
+    if (planImage) {
+      if (!key || !form.connectionId) throw new CompanyKeyRequired();
+      await requireDeviceConnection(client, key, scope, form.connectionId);
+    } else if (!project) {
       if (!connection) throw new ConsoleNotFound();
       const valid = provider === "openai-chatgpt"
         ? (await client.query<{ ok: boolean }>("SELECT console_chatgpt_workspace_model($1,$2,$3) AS ok",

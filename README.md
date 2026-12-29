@@ -8,6 +8,8 @@ OpenConnector는 Disco에서 `main` 브랜치를 기준으로 배포합니다.
 
 Disco 프로젝트 `openconnector`의 `web` 서비스가 `connector.bvlt.run`에서 텍스트·판단 API와 콘솔을 제공합니다. 스토리지가 없는 경우 `GET /api/ready`의 `storage`는 `unconfigured`입니다.
 
+Disco는 기본적으로 미디어 경로를 비활성화합니다. 비공개 S3 버킷과 접근 설정을 준비하고 `CONNECTOR_LLM_ONLY=0`을 명시하면 미디어 API(이미지·음성·작업)와 별도 워커 프로세스가 함께 시작됩니다. 이때 기존에 등록된 미디어 모델도 사용할 수 있으므로 프로젝트별 연결을 먼저 확인하세요. ChatGPT 이미지는 [추가 허용 설정](docs/openai-chatgpt-oauth.md#이미지-생성-및-편집-실험-기능)이 필요합니다.
+
 - OpenAI SDK 주소: `https://connector.bvlt.run/api/v1` (`/v1`도 계속 지원)
 - 콘솔 주소: `https://connector.bvlt.run/console`
 - 랜딩과 사용 가이드: `https://connector.bvlt.run/` 및 `https://connector.bvlt.run/docs`
@@ -171,7 +173,7 @@ curl -NsS http://127.0.0.1:3000/v1/chat/completions \
   -d '{"messages":[{"role":"user","content":"한국어로 짧게 인사해 줘."}],"stream":true,"max_completion_tokens":64}'
 ```
 
-HTTP 요청에서 `model`을 생략하면 프로젝트 기본 모델을 사용합니다. SDK가 `model`을 요구하면 `chat/primary` 또는 프로젝트의 실제 모델 ID를 넣습니다. Chat Completions와 Responses에서 텍스트, 함수 도구 호출과 결과, 스트리밍을 지원합니다. 멀티모달 입력, 공급자 호스팅 도구, ChatGPT 구독 로그인은 지원하지 않습니다.
+HTTP 요청에서 `model`을 생략하면 프로젝트 기본 모델을 사용합니다. SDK가 `model`을 요구하면 `chat/primary` 또는 프로젝트의 실제 모델 ID를 넣습니다. Chat Completions와 Responses에서 텍스트, 함수 도구 호출과 결과, 스트리밍을 지원합니다. ChatGPT 구독 텍스트는 Responses 스트리밍만 지원합니다. Responses의 `image_generation` 도구는 지원하지 않습니다.
 
 ### TypeSafe Jev 판단
 
@@ -195,6 +197,8 @@ curl -sS --fail-with-body http://127.0.0.1:3000/v1/decisions \
 ### 이미지와 음성
 
 OpenAI SDK의 `images.generate()`는 이미지 결과를, `audio.speech.create()`는 MP3 데이터를 받습니다. 두 표준 경로에서 작업 ID를 성공 응답으로 반환하지 않습니다.
+
+기본 이미지 공급자는 Seedream입니다. [ChatGPT 기기 코드 이미지 생성·편집](docs/openai-chatgpt-oauth.md#이미지-생성-및-편집-실험-기능)은 별도 허용한 프로젝트에서 명시적 별칭(`image/chatgpt`)으로만 호출합니다. 실제 구독 백엔드 호환성은 미검증이며 기본값은 비활성입니다.
 
 ```ts
 import OpenAI from "openai";

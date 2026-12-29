@@ -162,6 +162,15 @@ test.describe("hosted console", () => {
     await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-fixture-device");
     await page.getByRole("button", { name: "Save model" }).click();
     await expect(page.getByRole("listitem").filter({ hasText: "openai/gpt-fixture-device" })).toBeVisible();
+    await capability.getByRole("link", { name: "Image" }).click();
+    await page.getByRole("button", { name: "Provider · Seedream" }).click();
+    await page.getByRole("menuitem", { name: /ChatGPT OAuth/ }).click();
+    await page.getByRole("link", { name: "Add model", exact: true }).click();
+    await expect(page.getByRole("combobox", { name: "ChatGPT model" })).toHaveText("gpt-image-2");
+    await expect(page.getByLabel("API alias")).toHaveValue("image/chatgpt");
+    await page.getByRole("button", { name: "Save model" }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: "image/chatgpt" })).toBeVisible();
+    expect((await connector.activity()).jobs).toBe(0);
 
     await page.getByRole("link", { name: "Add a project" }).click();
     await page.getByLabel("Project name").fill("Hosted model selection");

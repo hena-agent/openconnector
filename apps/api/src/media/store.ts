@@ -7,12 +7,16 @@ import { encryptCredential } from "../secrets.js";
 import { ensureBudget, ensureByokQuota, lockBudget, transaction } from "../store.js";
 import type { ProjectAuth } from "../store.js";
 
+export type ImageInput = {
+  capability: "image"; prompt: string; size?: string; quality?: "auto" | "low" | "medium" | "high";
+  output_format?: "png" | "jpeg" | "webp"; images?: string[];
+};
 export type MediaRequest =
-  | { capability: "image"; model?: string; prompt: string }
+  | (ImageInput & { model?: string })
   | { capability: "speech"; model?: string; input: string; voice?: string };
 
 export type MediaInput =
-  | { capability: "image"; prompt: string }
+  | ImageInput
   | { capability: "speech"; input: string; voiceId: string; maxUnits: number };
 
 export type MediaUsage =
@@ -20,6 +24,8 @@ export type MediaUsage =
   | { input_characters: number; character_cost: number | null; reservation_exceeded: boolean | null };
 
 export class IdempotencyConflict extends Error {}
+export class ImageDisabled extends Error {}
+export class UnsupportedImageOption extends Error {}
 export class MediaModelNotFound extends Error {}
 export class VoiceNotFound extends Error {}
 export class MediaInputTooLong extends Error {}
@@ -42,7 +48,7 @@ interface MediaRoute {
   price_version: string;
   payer: "company" | "byok";
   connection_id: string;
-  unit_rate: string;
+  unit_rate: string | null;
   max_text_length: number | null;
   max_units_per_byte: number | null;
   voice_alias: string | null;
@@ -72,11 +78,15 @@ export async function enqueue(
       FROM effective_project_models m
       JOIN connections c ON (c.workspace_id, c.id, c.provider) = (m.workspace_id, coalesce(m.byok_connection_id, m.connection_id), m.provider)
       WHERE m.workspace_id = $1 AND m.effective_project_id = $2 AND m.capability = $3
-        AND (CASE WHEN $4::text IS NULL THEN m.effective_is_default ELSE m.alias = $4 OR m.provider_model = $4 END)
+        AND (CASE WHEN $4::text IS NULL THEN m.effective_is_default ELSE m.alias = $4
+          OR (m.provider <> 'openai-chatgpt' AND m.provider_model = $4) END)
       ORDER BY (m.alias = $4) DESC NULLS LAST LIMIT 1
     `, [auth.workspace_id, auth.project_id, request.capability, request.model ?? null]);
     if (!route) throw new MediaModelNotFound();
-    if (!route.available || !providers.get(route.provider)?.[request.capability] || (route.payer === "byok" && !byokEnabled)) {
+    const subscription = route.provider === "openai-chatgpt";
+    const adapter = providers.get(route.provider);
+    if (subscription && (request.capability !== "image" || !adapter?.subscriptionImage?.allowed(auth.project_id))) throw new ImageDisabled();
+    if (!route.available || (!subscription && !adapter?.[request.capability]) || (route.payer === "byok" && !byokEnabled)) {
       throw new ConnectionUnavailable();
     }
     let input: MediaInput;
@@ -89,9 +99,14 @@ export async function enqueue(
       input = { capability: "speech", input: request.input, voiceId: route.voice_id, maxUnits };
     } else {
       maxUnits = 1;
-      input = { capability: "image", prompt: request.prompt };
+      if (!subscription && (request.quality || request.output_format || request.images || (request.size && request.size !== "2048x2048"))) {
+        throw new UnsupportedImageOption();
+      }
+      const { model: _model, ...image } = request;
+      input = image;
     }
-    const { month, day } = await ensureBudget(client, auth, limits, route.payer, BigInt(route.unit_rate) * BigInt(maxUnits));
+    const estimate = subscription ? null : BigInt(route.unit_rate!) * BigInt(maxUnits);
+    const { month, day } = await ensureBudget(client, auth, limits, route.payer, estimate);
     if (route.payer === "byok") await ensureByokQuota(client, auth, route.connection_id, route.provider, day, maxUnits);
     const id = randomUUID();
     await client.query(`
@@ -100,7 +115,7 @@ export async function enqueue(
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
     `, [
       id, auth.workspace_id, auth.project_id, auth.key_id, route.connection_id, route.payer, route.provider,
-      route.provider_model, route.price_version, month, BigInt(route.unit_rate) * BigInt(maxUnits),
+      route.provider_model, route.price_version, month, estimate,
       request.capability, route.unit_rate, request.capability === "image" ? "image" : "tts_character_cost",
       route.payer === "byok" ? day : null, route.payer === "byok" ? maxUnits : null,
     ]);
@@ -128,6 +143,7 @@ export async function findJob(pool: Pool, auth: ProjectAuth, id: string): Promis
 
 export interface Claim {
   id: string;
+  key_active: boolean;
   project_id: string;
   workspace_id: string;
   encrypted_input: string;
@@ -137,7 +153,7 @@ export interface Claim {
   connection_id: string;
   credential: string | null;
   payer: "company" | "byok";
-  unit_rate: string;
+  unit_rate: string | null;
 }
 
 export async function claimJob(pool: Pool): Promise<Claim | undefined> {
@@ -152,7 +168,8 @@ export async function claimJob(pool: Pool): Promise<Claim | undefined> {
     FROM next, requests r, connections c
     WHERE next.id = j.id AND r.id = j.id AND c.id = r.connection_id
     RETURNING j.id,j.project_id,j.workspace_id,j.capability,next.encrypted_input,r.provider,r.provider_model,r.connection_id,
-      r.unit_rate,r.payer,CASE WHEN c.disabled_at IS NULL THEN c.credential END AS credential
+      EXISTS (SELECT 1 FROM project_keys k WHERE k.id=r.project_key_id AND k.project_id=r.project_id AND k.revoked_at IS NULL) AS key_active,
+      r.unit_rate,r.payer,CASE WHEN c.disabled_at IS NULL AND r.provider <> 'openai-chatgpt' THEN c.credential END AS credential
   `);
   return rows[0];
 }
@@ -171,7 +188,8 @@ async function finishLedger(client: PoolClient, id: string, outcome: Finish) {
   const amount = outcome.calculated ?? null;
   const state = outcome.notSent ? "not_sent" : amount === null ? "unconfirmed" : "settled";
   await client.query(`
-    UPDATE requests SET state=$2,calculated_microusd=$3,usage=$4,upstream_request_id=$5,reported_model=$6,finished_at=now()
+    UPDATE requests SET state=CASE WHEN provider='openai-chatgpt' AND $4::jsonb IS NOT NULL THEN 'settled' ELSE $2 END,
+      calculated_microusd=$3,usage=$4,upstream_request_id=$5,reported_model=$6,finished_at=now()
     WHERE id=$1 AND state='pending'
   `, [id, state, amount, outcome.usage ?? null, outcome.upstreamId ?? null, outcome.reportedModel ?? null]);
 }

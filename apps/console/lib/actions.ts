@@ -71,6 +71,9 @@ function modelForm(form: FormData): CompanyModelForm {
   }
   const routingTarget = descriptor.routingTarget ? field(form, "routing_target") : undefined;
   if (!validModelRouting(descriptor.id, model, routingTarget)) throw new Invalid();
+  if (descriptor.id === "openai-chatgpt" && providerTab(descriptor.id, form) === "image") {
+    return { ...common, capability: "image", provider: descriptor.id, alias: field(form, "alias"), priceVersion: "chatgpt-plan" };
+  }
   if (descriptor.capability === "chat") {
     if (descriptor.id === "openai-chatgpt") return { ...common, provider: descriptor.id,
       priceVersion: "chatgpt-plan", contextLimit: 1, outputLimit: 1, inputRate: 0n, outputRate: 0n, cachedInputRate: null };
@@ -269,7 +272,11 @@ export async function update(locale: Locale, project: string, mutation: Mutation
     const pool = db();
     switch (mutation) {
       case "rename": await renameProject(pool, p, name(field(form, "name"))); break;
-      case "save-model": await saveCompanyModel(pool, p, undefined, modelForm(form)); break;
+      case "save-model": {
+        const model = modelForm(form);
+        await saveCompanyModel(pool, p, model.provider === "openai-chatgpt" ? companyKey() : undefined, model);
+        break;
+      }
       case "delete-model": {
         const expected = field(form, "is_default");
         if (expected !== "yes" && expected !== "no") throw new Invalid();
@@ -305,7 +312,7 @@ export async function update(locale: Locale, project: string, mutation: Mutation
   const selected = form.get("provider");
   const planConnection = form.get("connection_id");
   const scope = destinations[mutation] === "providers" && selected === "openai-chatgpt"
-    ? `type=chat&provider=openai&auth=chatgpt&${typeof planConnection === "string" && validId(planConnection) ? `connection=${planConnection}&` : ""}`
+    ? `type=${providerTab(selected, form)}&provider=openai&auth=chatgpt&${typeof planConnection === "string" && validId(planConnection) ? `connection=${planConnection}&` : ""}`
     : destinations[mutation] === "providers" && typeof selected === "string" && isProviderId(selected)
     ? `type=${providerTab(selected, form)}&provider=${selected}&` : "";
   redirect(`${target}?${scope}${errorCode ? `error=${errorCode}` : mutation === "delete-model" ? "notice=model-deleted" : "notice=saved"}`);
@@ -379,7 +386,7 @@ export async function changeWorkspaceModel(locale: Locale, workspace: string, op
       const model = modelForm(form);
       const alias = providerTab(kind, form) === "chat" && form.has("alias") ? field(form, "alias") : undefined;
       if (alias && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(alias)) throw new Invalid();
-      await saveWorkspaceModel(db(), w, alias ? { ...model, alias } : model);
+      await saveWorkspaceModel(db(), w, alias ? { ...model, alias } : model, kind === "openai-chatgpt" ? companyKey() : undefined);
     }
     else if (operation === "default") await editWorkspaceModel(db(), w, id(field(form, "model_id")), { remove: false });
     else if (operation === "delete") {
