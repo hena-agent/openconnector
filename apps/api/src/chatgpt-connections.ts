@@ -123,7 +123,7 @@ export function chatgptAccess(pool: Pool, key: Buffer, request: typeof fetch = f
   return async (project: string, id: string, model: string, signal: AbortSignal, capability: "chat" | "image" = "chat") => {
     try {
       return await transaction(pool, async (client) => {
-        const { saved, disabled } = await current(client, key, { project }, id, true);
+        const { saved, disabled, revision } = await current(client, key, { project }, id, true);
         if (disabled || !("accessToken" in saved) || signal.aborted) throw new ConnectionUnavailable();
         if (capability === "image") {
           // The Codex image tool has its own model, outside the text catalog.
@@ -134,9 +134,13 @@ export function chatgptAccess(pool: Pool, key: Buffer, request: typeof fetch = f
         } else if (!saved.models.includes(model)) throw new ConnectionUnavailable();
         const baseUrl = saved.clientId.startsWith("app_") ? chatgptCodexResource : chatgptResource;
         if (saved.expiresAt > Date.now() + 60_000) return { token: saved.accessToken, baseUrl, accountId: saved.accountId };
+        // Check permissions before exchanging a potentially single-use refresh token.
+        const permission = await client.query("SELECT has_function_privilege('refresh_chatgpt_connection(uuid,uuid,integer,text)','EXECUTE') AS allowed");
+        if (!permission.rows[0].allowed) throw new ConnectionUnavailable();
         const next = await refreshChatgpt(saved, signal, request);
-        await client.query("UPDATE chatgpt_connections SET credential=$2 WHERE id=$1",
-          [id, encryptCredential(key, id, JSON.stringify(next))]);
+        const updated = await client.query("SELECT refresh_chatgpt_connection($1,$2,$3,$4) AS saved",
+          [project, id, revision, encryptCredential(key, id, JSON.stringify(next))]);
+        if (!updated.rows[0].saved) throw new ConnectionUnavailable();
         return { token: next.accessToken, baseUrl, accountId: next.accountId };
       });
     } catch { throw new ConnectionUnavailable(); }

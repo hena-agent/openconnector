@@ -12,7 +12,7 @@ import { registerMediaRoutes } from "./media/routes.js";
 import { defaultProviders } from "./providers/registry.js";
 import { decisionBody, decisionResponse, type DecisionRequest } from "./providers/decision-schemas.js";
 import type { ChatProtocol, ProviderRegistry, ResponsesProtocol, TextBinding, TextEvent, TextFailureMapper, TextRequestContext } from "./providers/contracts.js";
-import { chatBody, maxTextBodyBytes, responseIdParams, responsesBody } from "./providers/openai-schemas.js";
+import { chatBody, imageInputError, maxTextBodyBytes, responseIdParams, responsesBody } from "./providers/openai-schemas.js";
 import type { ChatParameters, ChatRequest, ResponsesParameters, ResponsesRequest } from "./providers/openai-schemas.js";
 import { decryptCredential, hashProjectKey } from "./secrets.js";
 import {
@@ -61,6 +61,7 @@ const modelListSchema = {
           responses: { type: "boolean", description: "The project can use the Responses endpoint through this adapter." },
           responses_streaming: { type: "boolean" },
           responses_tools: { type: "boolean", description: "The adapter accepts function tools on the Responses path; model support can vary." },
+          responses_images: { type: "boolean", description: "Accepts inline JPEG/PNG user input on Responses. Model support may vary." },
           output_limit_managed_by_provider: { type: "boolean", description: "The provider, not the gateway, controls the output limit." },
           context_limit: { type: ["integer", "null"] }, output_limit: { type: ["integer", "null"] },
         } },
@@ -200,6 +201,7 @@ export async function createApp(options: AppOptions) {
               responses: Boolean(adapter?.text?.responses && !adapter.text.responses.projectError?.(auth.project_id)),
               responses_streaming: adapter?.text?.responses?.streaming ?? false,
               responses_tools: adapter?.text?.responses?.tools ?? false,
+              ...(row.provider === "openai-chatgpt" && supported ? { responses_images: true } : {}),
               output_limit_managed_by_provider: adapter?.text?.responses?.outputLimit === "provider-managed",
               context_limit: adapter?.text?.responses?.outputLimit === "provider-managed" ? null : row.context_limit,
               output_limit: adapter?.text?.responses?.outputLimit === "provider-managed" ? null : row.output_limit,
@@ -294,7 +296,7 @@ export async function createApp(options: AppOptions) {
     bodyLimit: maxTextBodyBytes,
     schema: {
       ...secured,
-      description: "OpenAI Responses API for text and function tools with optional SSE. Responses and replay context are encrypted and stored for 30 days by default. Continue with previous_response_id or project-scoped item_reference entries, or use store=false and send the full history. ChatGPT OAuth preview is stateless, requires stream=true, and uses ChatGPT plan limits. Hosted tools and background execution are unsupported.",
+      description: "OpenAI Responses API for text and function tools with optional SSE. Responses and replay context are encrypted and stored for 30 days by default. Continue with previous_response_id or project-scoped item_reference entries, or use store=false and send the full history. ChatGPT OAuth preview is stateless, requires stream=true, and uses ChatGPT plan limits. Only ChatGPT OAuth accepts user input_image parts (up to three inline JPEG/PNG data URLs, 500000 characters each, 2 MiB total request). Hosted tools and background execution are unsupported.",
       body: responsesBody,
       headers: textHeaders,
       response: {
@@ -314,6 +316,8 @@ export async function createApp(options: AppOptions) {
     if (!text.responses) return failure(reply, 400, "unsupported_endpoint", "This model does not support Responses.");
     const { store, previous_response_id, ...params } = body;
     const statelessOnly = route.provider === "openai-chatgpt";
+    const imageError = imageInputError(body.input, statelessOnly);
+    if (imageError) return failure(reply, 400, "unsupported_feature", imageError);
     if (statelessOnly && (store === true || previous_response_id ||
         Array.isArray(body.input) && body.input.some((item) => item.type === "item_reference"))) {
       return failure(reply, 400, "unsupported_feature", "This model supports only stateless Responses.");

@@ -21,6 +21,14 @@ export async function migrate(pool: Pool, directory = new URL("../migrations/", 
   });
 }
 
+export async function grantChatgptRefresh(pool: Pool, runtime: Pool) {
+  const { rows: [db] } = await runtime.query("SELECT current_user AS role,current_database() AS db,current_schema() AS schema");
+  const { rows: [target] } = await pool.query(`SELECT quote_ident($1) AS role,quote_ident($2) AS schema
+    WHERE current_schema()=$2 AND current_database()=$3`, [db.role, db.schema, db.db]);
+  if (!target) throw new Error("Runtime and migration connections must use the same database and schema");
+  await pool.query(`GRANT EXECUTE ON FUNCTION ${target.schema}.refresh_chatgpt_connection(uuid,uuid,integer,text) TO ${target.role}`);
+}
+
 export async function grantConsoleAuth(pool: Pool, consolePool: Pool, signup: boolean) {
   const { rows: [consoleDb] } = await consolePool.query<{ role: string; database: string; schema: string }>(
     'SELECT current_user AS role,current_database() AS database,current_schema() AS schema');
